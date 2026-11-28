@@ -1,0 +1,36 @@
+{{define "content"}}
+{{with .Match}}
+<h1>Match #{{.ID}}</h1>
+<p>
+	{{.Players}} players, {{.Turns}} turns. Played {{time .StartedAt}} in {{duration .StartedAt .EndedAt}}.
+	{{if .Void}}<strong>Void: not counted.</strong>{{end}}
+	{{if eq .Kind "manual"}}<span class="tag">manual</span> A manual match, chosen by the organizers: it does not count for the ladder.{{end}}
+</p>
+{{if .Error}}<p class="error">This match failed: {{.Error}}</p>{{end}}
+{{if .FilesDeleted}}
+<p class="dim">The replay and the bots' output of this match have expired: each team keeps those of its last matches.</p>
+{{else if .Turns}}
+<p>
+	<a class="button" href="/viewer/?match={{.ID}}">Watch the replay</a>
+	<a class="button" href="/matches/{{.ID}}/report.json?download">Download the report</a>
+	<span class="dim">(readable with the desktop viewer: <code>go run ./viewer --file match-{{.ID}}.json</code>)</span>
+</p>
+{{end}}
+<table>
+<thead><tr><th>Seat</th><th>Team</th><th>Version</th><th class="num">Flowers</th><th class="num">Place</th><th>Status</th><th>Log</th></tr></thead>
+<tbody>
+{{range .Bots}}
+<tr>
+	<td>{{if ge .Seat 0}}{{.Seat}}{{end}}</td>
+	<td><a href="/teams/{{.Team}}">{{.Name}}</a></td>
+	<td class="mono">{{version $.Versions .Team .Commit}}</td>
+	<td class="num">{{.Flowers}}</td>
+	<td class="num strong">{{place .Place}}</td>
+	<td class="status-{{.Status}}">{{.Status}}{{if ne .Status "finished"}} (exit code {{.ExitCode}}){{end}}</td>
+	<td>{{if index $.Logs .Team}}<a href="/matches/{{$.Match.ID}}/logs/{{.Team}}">output</a>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}

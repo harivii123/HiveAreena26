@@ -1,0 +1,97 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hive Arena ladder</title>
+<script>
+// The theme: the visitor's choice, or their system's (before the page shows, so that it never flashes)
+(function () {
+	const system = matchMedia("(prefers-color-scheme: dark)");
+	const apply = () => { document.documentElement.dataset.theme = localStorage.getItem("theme") || (system.matches ? "dark" : "light"); };
+	apply();
+	system.addEventListener("change", apply);
+	window.switchTheme = () => {
+		localStorage.setItem("theme", document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+		apply();
+	};
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/chart.js" defer></script>
+</head>
+<body>
+<header>
+	<a class="title" href="/">Hive Arena ladder</a>
+	<nav><a href="/">Ladder</a> <a href="/matches">Matches</a> <a href="/specs">Specs</a> <a href="/screen">Big screen</a>{{if .Admin}} <a href="/live" class="admin" title="The operator's page: manual matches">Live</a>{{end}}</nav>
+	<button class="theme-switch" type="button" onclick="switchTheme()" aria-label="Switch between light and dark" title="Switch between light and dark"></button>
+</header>
+<main>
+{{template "content" .}}
+</main>
+<footer>Hive Arena ladder, version <a href="/api/status" class="mono">{{revision .Revision}}</a></footer>
+</body>
+</html>{{end}}
+
+{{define "ladder"}}
+<table class="standings">
+<thead><tr>
+	<th>#</th><th>Team</th><th class="num">Rating&nbsp;<span class="formula">({{ranking $.Settings.Rating}})</span></th><th class="num"><span class="nocase">μ ± σ</span></th><th class="num">Matches</th>
+	{{range .Ladder.Formats}}<th class="num" title="Rating in {{.Players}}-player matches">{{.Players}} players</th>{{end}}
+	<th>Version</th>
+</tr></thead>
+<tbody>
+{{range $i, $r := .Ladder.Rows}}
+<tr data-team="{{$r.Team}}"{{if not $r.Playing}} class="dim" title="Not playing at the moment"{{end}}>
+	<td>{{add $i 1}}</td>
+	<td><a href="/teams/{{$r.Team}}">{{teamName $.Names $r.Team}}</a></td>
+	<td class="num strong">{{rating $r.Global}}</td>
+	<td class="num dim">{{musigma $r.Global}}</td>
+	<td class="num">{{$r.Global.Games}}</td>
+	{{range $.Ladder.Formats}}<td class="num">{{rating (index $r.PerFormat .Key)}}</td>{{end}}
+	<td class="mono">{{version $.Versions $r.Team $r.Global.Commit}}</td>
+</tr>
+{{else}}
+<tr><td colspan="99" class="dim">No results yet.</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+
+{{define "h2h"}}
+{{if .Teams}}
+<table class="h2h">
+<thead><tr><th></th>{{range .Teams}}<th class="vertical"><span>{{teamName $.Names .}}</span></th>{{end}}</tr></thead>
+<tbody>
+{{range $a := .Teams}}
+<tr>
+	<th><a href="/teams/{{$a}}">{{teamName $.Names $a}}</a></th>
+	{{range $b := $.Teams}}
+	{{if eq $a $b}}<td class="self"></td>{{else}}{{with index (index $.HeadToHead $a) $b}}<td class="{{h2hclass .}}" title="{{.Wins}} / {{.Games}}">{{h2h .}}</td>{{else}}<td></td>{{end}}{{end}}
+	{{end}}
+</tr>
+{{end}}
+</tbody>
+</table>
+<p class="dim">How often the team of the row finished ahead of the team of the column, in matches they played together (ties count half).</p>
+{{end}}
+{{end}}
+
+{{define "matchrows"}}
+<table class="matches">
+<thead><tr><th>#</th><th>Date</th><th class="num">Players</th><th>Results</th><th class="num">Turns</th></tr></thead>
+<tbody>
+{{range .}}
+<tr{{if .Void}} class="void"{{end}}>
+	<td><a href="/matches/{{.ID}}">{{.ID}}</a>{{if eq .Kind "manual"}} <span class="tag" title="Chosen by the organizers: not rated">manual</span>{{end}}</td>
+	<td>{{time .StartedAt}}</td>
+	<td class="num">{{.Players}}</td>
+	<td>{{range .ByPlace}}<span class="result place{{.Place}} {{.Status}}" title="{{place .Place}}, {{.Flowers}} flowers, {{.Status}}">{{with place .Place}}<span class="place">{{.}}</span> {{end}}{{.Name}}</span> {{end}}</td>
+	<td class="num">{{if .Error}}<span class="error" title="{{.Error}}">failed</span>{{else}}{{.Turns}}{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="dim">No matches.</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
