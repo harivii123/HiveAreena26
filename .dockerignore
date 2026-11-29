@@ -1,0 +1,10 @@
+.git
+lab
+runs
+gameHostRepo/viewer
+gameHostRepo/ladder
+gameHostRepo/docs
+gameHostRepo/history
+gameHostRepo/scripts
+gameHostRepo/example-agent-go
+gameHostRepo/example-agent-lua

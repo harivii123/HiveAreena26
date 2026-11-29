@@ -1,0 +1,290 @@
+# HiveAreena26
+
+Our entry for **Hive Arena 2026**, Hive Helsinki's bot competition, with the tools used to build and test it.
+
+Read this README before any work on the bot. It holds the rules of the game, the intricacies of the
+engine (each one checked by a test against the official code), the facts about maps, the ladder's
+mechanics, and how to use the tools. It is kept up to date whenever a rule, an intricacy or a tool
+changes.
+
+- **Mock final: 2026-12-06. Final: 2026-12-13.**
+- `gameHostRepo/` is an **untouched copy** of the official repository (`github.com/hivehelsinki/hive-arena`,
+  copied 2026-11-28). Everything else is ours. Official docs: [gameHostRepo/readme.md](gameHostRepo/readme.md),
+  [rules](gameHostRepo/docs/rules.md), [API](gameHostRepo/docs/API.md), [ladder](gameHostRepo/docs/ladder.md),
+  [Docker contract](gameHostRepo/docs/docker.md).
+
+## Contents
+
+1. [The game](#1-the-game)
+2. [Engine intricacies](#2-engine-intricacies-verified-by-tests)
+3. [Maps](#3-maps)
+4. [Coordinates and directions](#4-coordinates-and-directions)
+5. [Playing a game: protocol and timing](#5-playing-a-game-protocol-and-timing)
+6. [The ladder](#6-the-ladder)
+7. [Repository and tools](#7-repository-and-tools)
+8. [Versions](#8-versions)
+
+## 1. The game
+
+A turn-based strategy game on a hexagonal map. Each player starts with **1 hive, 3 bees and 0 flowers**.
+Bees take flowers from **fields** and deliver them to their **hives**. Flowers pay for new bees, hives
+and wax walls. All players give their orders **at the same time**, every turn, and see only what is
+near their own units. **After 1000 turns, the player with the most flowers in stock wins** (tied players
+all win). The game ends earlier if no flower is left on any field and no bee carries one.
+
+### Terrain and entities
+
+- Terrain (static for the whole game): `EMPTY`, `ROCK` (impassable, cannot be built on), `FIELD`
+  (holds flowers).
+- Entities: `BEE` (moves, may carry **one** flower), `HIVE` (spawns bees), `WALL` (blocks movement).
+  **One entity per cell.**
+
+### Orders
+
+| Order | Unit | Effect |
+|---|---|---|
+| `MOVE` dir | bee | one step; fails if the target is rock, outside the map or occupied |
+| `FORAGE` | bee | not carrying: take 1 flower from the field it stands on. Carrying and next to one of its own hives: deliver it (+1 flower in stock) |
+| `BUILD_WALL` dir | bee | wall on the adjacent cell, costs 1 |
+| `BUILD_HIVE` | bee | the bee becomes a hive on its cell, costs 16 |
+| `ATTACK` dir | bee | wall: destroyed 1 time in 6. Bee: stunned 1 time in 2 (cannot act for the rest of the turn; loses its flower to the attacker) |
+| `SPAWN` dir | hive | new bee on the adjacent cell, costs 6 |
+
+Directions: `E`, `NE`, `NW`, `W`, `SW`, `SE`. Costs are paid when the order runs; without enough
+flowers the order fails.
+
+### Order resolution
+
+Each unit acts **at most once per turn**. Orders run in **rounds**: round N gathers every player's Nth
+order and runs them in a random order. A player's own orders therefore always run in the order sent,
+interleaved with the others' at random.
+
+### Fields
+
+A field starts with 8 flowers. Every 40 turns, a field that has flowers left and is not full regains
+one. **An emptied field stays empty for the rest of the game.**
+
+### Values (`state.rules`, read them from the state rather than hard-coding)
+
+| Value | Amount |
+|---|---|
+| Bee / hive / wall cost | 6 / 16 / 1 flowers |
+| Field: initial and maximum content | 8 flowers |
+| Field regrowth | +1 every 40 turns, only if not empty |
+| Field of view | 4 hexes from any own entity |
+| Wall destroyed per attack | 1 in 6 |
+| Bee stunned per attack | 1 in 2 |
+| Game length | 1000 turns at most |
+
+## 2. Engine intricacies (verified by tests)
+
+Read from the engine's code (`gameHostRepo/arena/game.go`) and checked by
+[enginefacts/](enginefacts/) (`go test ./enginefacts`). If the organisers change the engine, these
+tests fail: update this section and the bots.
+
+| # | Intricacy | Test |
+|---|---|---|
+| 1 | **A failed order still uses up the unit's action** (blocked move, not enough flowers, nothing to forage, attack on an empty cell): there is no fallback order for the same unit in the same turn. | `TestFailedOrderUsesTheAction`, `TestAttackEmptyCell` |
+| 2 | An **invalid** order (unknown type, missing or unknown direction) does **not** use up the action. | `TestInvalidOrderKeepsTheAction` |
+| 3 | A player's orders run in the order sent: a bee can enter a cell another of its bees left **earlier** in the same turn, not later. | `TestOwnOrdersRunInSequence` |
+| 4 | **A bee spawned this turn can act this turn** (with a later order addressed to its cell). | `TestSpawnedBeeActsSameTurn` |
+| 5 | **A hive built this turn can spawn this turn.** | `TestNewHiveSpawnsSameTurn` |
+| 6 | Building a hive with a bee that carries a flower **loses the flower**. | `TestBuildHiveLosesCarriedFlower` |
+| 7 | A hive can be built **on a field**: the field keeps its flowers but nobody can forage it any more. | `TestHiveOnFieldBlocksIt` |
+| 8 | Delivery works next to **any** of the player's own hives, never an enemy's. | `TestDeliveryNeedsOwnHive` |
+| 9 | On a field next to its hive, a carrying bee's `FORAGE` **delivers** (it does not pick a second flower). | `TestDeliveryBeforePickup` |
+| 10 | Regrowth happens at turns 40, 80, …, 960 (and 1000, too late to matter), only for fields that are neither empty nor full. | `TestRegrowth` |
+| 11 | **Hives cannot be destroyed**: attacking one does nothing. | `TestHivesCannotBeDestroyed` |
+| 12 | Walls are destroyed 1 attack in 6, whoever owns them. | `TestWallDestroyRate` |
+| 13 | A stun stops a bee that has **not acted yet** this turn (1 in 2). | `TestStunPreventsLaterAction` |
+| 14 | **Docs vs code:** the official rules say a stun does nothing to a bee that already acted, but in the engine **a successful stun always takes the target's flower, even if the target already acted** this turn. Only the "cannot act" part depends on order. | `TestStealEvenAfterTargetActed` |
+| 15 | If the attacker already carries a flower, a successful stun **destroys** the target's flower (nobody gets it). | `TestStealWithFullHandsDestroysFlower` |
+| 16 | Attacks have no owner check: a bee can attack (and stun) its own bees and walls. | `TestAttackOwnBee` |
+| 17 | **Walls give vision**: a player sees every hex within 4 of any of its entities, walls included. Other players' flower counts read as 0. | `TestVision` |
+| 18 | The game ends early once no field has flowers and no bee carries one; ties share the win. | `TestEarlyEnd`, `TestMaxTurnsAndTies` |
+| 19 | Spawning into an occupied cell fails and costs nothing; spending without enough flowers fails. | `TestSpawnBlocked`, `TestNotEnoughResources` |
+
+Server-side facts (from `gameHostRepo/server`, not testable in the engine alone):
+
+- A turn ends as soon as every player has posted (on the ladder: no minimum duration), or after **2 s**.
+- Orders can be posted again during the same turn: the last post replaces the previous one (time is
+  charged from the turn's start to the **first** post).
+- At most **2 × (own bees + hives) + 16** orders per turn, 1 MB payload; more → the whole post is
+  rejected (400). Walls do not count.
+- Orders for another turn are rejected (400): late orders are lost.
+- `/game` answers 400 "Game has not started" until every player has joined.
+
+## 3. Maps
+
+Generated by the official generator for each game (`arena/mapgen.go`), checked by
+`TestRandomMaps` and measured with `go run ./cmd/mapstats` (500 maps per format):
+
+- A hexagon, **exactly fair**: every feature is copied by rotations (2, 3, 6 players) or mirrors
+  (4 players), so every base sees the same distances to every field and rock. 5-player games do not
+  exist on the ladder.
+- Each base: a hive 1–3 hexes from the edge, its 3 bees on the neighbouring cells closest to the
+  centre, empty ground on the 6 cells around it, no rock within 3 hexes, and a **home cluster of 3–5
+  fields 2–4 hexes away**. Other clusters (2–6 fields) are spread elsewhere, never within 4 of a base.
+  Closed pockets are filled with rock: every walkable cell is reachable from the bases.
+- At least 8 fields per player. Map seeds are reproducible: `random:<seed>` is always the same map.
+
+| Players | Radius | Cells | Fields (per player) | Rocks | Nearest field | Fields ≤ 4 / ≤ 8 from base | Nearest enemy base |
+|---|---|---|---|---|---|---|---|
+| 1 | 6–8 | 127–217 | 13–51 (29) | ~9% | 2–4 | 4.8 / 17.9 | – |
+| 2 | 8–10 | 217–331 | 20–80 (24) | ~9% | 2–4 | 5.2 / 21.3 | 10–18 (14) |
+| 3 | 10–12 | 331–469 | 30–114 (24) | ~9% | 2–4 | 5.2 / 22.8 | 11–22 (16) |
+| 4 | 11–13 | 397–547 | 40–132 (20) | ~9% | 2–4 | 5.3 / 21.9 | 8–16 (11) |
+| 6 | 12–14 | 469–631 | 48–174 (18) | ~9% | 2–4 | 5.9 / 26.2 | 9–13 (11) |
+
+Fields cover 9–29% of the cells (mean ~18%); rocks 0–33% (mean ~9%). Parenthesised values are means.
+
+## 4. Coordinates and directions
+
+The API uses **doubled coordinates, pointy-top hexes**, as strings `"row,col"`
+([redblobgames](https://www.redblobgames.com/grids/hexagons/)). On every map `row + col` is even.
+
+| Direction | Offset (row, col) |
+|---|---|
+| E | (0, +2) |
+| NE | (−1, +1) |
+| NW | (−1, −1) |
+| W | (0, −2) |
+| SW | (+1, −1) |
+| SE | (+1, +1) |
+
+Distance: `drow + max(0, (dcol − drow) / 2)` with `drow = |Δrow|`, `dcol = |Δcol|`.
+A hex within sight of one of our entities but absent from the view is **outside the map**.
+
+## 5. Playing a game: protocol and timing
+
+Agent loop ([API](gameHostRepo/docs/API.md)): `GET /join?id&name` → `{id, token}`; open
+`/ws?id` (a message `{turn, gameOver}` when each turn starts); each turn `GET /game?id&token`
+(our view) → think → `POST /orders?id&token&turn` with a JSON array of
+`{type, coords, direction}`. Exit once `gameOver` is true.
+
+- **2 s per turn**, and a **5-minute total budget** per game on the ladder (from each turn's start to our
+  post; a turn without orders counts 2 s). Using it up forfeits the game (last place). The budget is an
+  average of 300 ms per turn.
+- On the ladder the server runs in dev mode: turns are as fast as the bots.
+
+## 6. The ladder
+
+From [ladder.md](gameHostRepo/docs/ladder.md), [docker.md](gameHostRepo/docs/docker.md) and the
+ladder's code (`gameHostRepo/ladder`):
+
+- **Registration**: a pull request adding the team to `teams.json` in `hivehelsinki/hive-arena-teams`
+  (`{"name", "repo", "members"}`). The repository must be public, `https://`. The team's identifier
+  (lowercase letters/digits + 6 hex digits of a hash of the name) is the name the bot plays under;
+  changing the name makes a new team.
+- **Submitting**: push a tag on a commit of `main`. The ladder plays **the tag whose commit has the most
+  recent commit date** among tags on `main`, built within ~15 minutes.
+- **Rolling back**: tagging an older commit does **not** roll back (its commit date is older). Make a new
+  commit that restores the old version, then tag it.
+- **Build**: `docker build` from the repository root with our [Dockerfile](Dockerfile); 10-minute limit,
+  image under 2 GB. Then a **smoke test**: a 1-player game played to the end. A version that fails to
+  build or the smoke test never plays (the previous one keeps playing).
+- **Running**: one container per game, no arguments, env `ARENA_HOST`, `ARENA_GAME_ID` (private ID of
+  our seat: use it everywhere), `ARENA_NAME`. **1 CPU, 256 MB, limited processes, read-only filesystem
+  except `/tmp`, uid 65534, no network except the game server.** Exit 0 after the game.
+- **Failures**: crashing, not joining (1 minute) or using up the time budget ranks **last**. Failing the
+  last 5 matches with the same commit benches the team until a new tag.
+- **Output**: the last 256 kB of what the bot prints are kept per match (Docker keeps 1 MB).
+- **Matchmaking**: formats 2, 3, 4 and 6 players on random maps, each with its own ladder; a quota of
+  matches per team per format per 24 h; opponents drawn among the teams just above (10% random).
+- **Ratings**: OpenSkill Plackett-Luce (μ, σ), globally and per format; ranked by **μ − 2σ**. A new team
+  starts at the bottom; a new version keeps its rating but raises σ (moves faster). Places: by flowers,
+  ties share; failed bots last.
+- **Data**: `/api/matches`, `/api/leaderboard`, `/api/teams`, replays at `/matches/<id>/report.json`, bot
+  output at `/matches/<id>/logs/<team>`. `gameHostRepo/scripts/ladder_download.py` downloads a team's
+  matches (results, replays, logs). Replays of a team's last 100 matches are kept.
+- **Finals**: manual matches chosen by the organisers, played in real time (turns last at least 0.5 s),
+  not rated.
+
+## 7. Repository and tools
+
+```
+README.md        this file
+CLAUDE.md        working rules for Claude Code sessions
+Dockerfile       the ladder image (root, as the ladder expects)
+go.mod           uses ./gameHostRepo for the official engine (replace directive)
+gameHostRepo/    the official repository, untouched
+bot/             the bot core: strategy interface and registry, world memory, path finding, order planner
+bot/baseline/    generic reference opponents: random (the official template), greedy (naive forager)
+cmd/agent/       the program the ladder runs: joins, plays, never crashes
+cmd/sim/         the simulator (in-process games with the official engine)
+cmd/analyze/     summaries of simulator runs
+cmd/mapstats/    statistics of the official map generator
+sim/, analysis/  the simulator and analysis libraries
+enginefacts/     tests of every rule and intricacy stated in this README
+scripts/         ladder_test.sh (matches exactly as the ladder plays them), server.Dockerfile
+lab/             local only, never committed (git-ignored)
+```
+
+Requirements: Go (the module asks for 1.26; Go downloads it automatically), Docker for
+`scripts/ladder_test.sh`.
+
+### Tests
+
+```bash
+go test ./...
+```
+
+### Simulator
+
+Plays games in-process with the official engine: the same map generator, rules and turn processing as
+the server, as fast as the bots think, on all CPU cores. It emulates the ladder: 2 s turn timeout,
+5-minute budget, order cap, crashes (a panic) and places (failed bots last). Runs are reproducible: the
+same command gives the same games (bots get their own seeds and must not use the global random
+generator or rely on map iteration order).
+
+```bash
+go run ./cmd/sim -list
+go run ./cmd/sim -name test -players 2,3,4,6 -seeds 50 -bot a=greedy -bot b=random
+go run ./cmd/sim -players 2 -seeds 20 -bot greedy -bot 'capped=greedy:{"maxBees":20}' -detail 2 -reports 1
+```
+
+- `-bot label=strategy[:params.json|:{json}]`, repeated. Unknown parameters are refused.
+- `-mode rotate` (default): every entrant plays every seat on every map; `-mode sample`: random
+  lineups among more entrants than seats.
+- Output in `lab/runs/<date>-<name>/` (or `-out`): `run.json` (command, commit, entrants with their
+  effective parameters and hash), `results.jsonl` (one line per game: places, flowers, spent,
+  delivered, bees, order statuses, think time, a timeline every 25 turns, the bot's own summary),
+  `summary.md`. `-detail N`: the bots' events and every turn's orders for the first N games.
+  `-reports N`: replays for the official viewer (large):
+  `cd gameHostRepo && go run ./viewer --file ../lab/runs/<run>/reports/<game>.json`.
+- Summary: win rate with 95% confidence interval, mean place, flowers, spending, head-to-head (with
+  confidence intervals), the economy over time, failed orders by status, think time.
+- Speed on 4 cores: a 2-player game takes a fraction of a second; 6-player games with ~50 bees each
+  take a couple of seconds (mostly the engine's visibility computation).
+
+```bash
+go run ./cmd/analyze lab/runs/<run>
+go run ./cmd/mapstats -seeds 500
+```
+
+### Agent and Docker
+
+```bash
+go run ./cmd/agent localhost:8000 <game id> me          # against a local server
+cd gameHostRepo && go run ./server -dev                 # a local server (another terminal)
+scripts/ladder_test.sh                                  # build the image, play a smoke test and a duel like the ladder
+scripts/ladder_test.sh --committed                      # same, from the last commit (git archive), exactly what the ladder builds
+scripts/ladder_test.sh -- random a=hive-bot:test b=example-agent-go
+```
+
+The agent retries network errors, keeps playing when orders are rejected, restarts a panicking
+strategy, and prints a short log (version, parameters and hash, a status line every 100 turns, a final
+summary). `BOT_STRATEGY` / `BOT_PARAMS` (or `-strategy` / `-params`) override the default strategy.
+
+`scripts/ladder_test.sh` uses the official ladder runner (`gameHostRepo/ladder match`). Behind an
+HTTPS proxy (cloud sandboxes, where containers cannot reach the internet) it downloads Go modules on
+the host and gives them to the builds (`OFFLINE=1`); elsewhere it builds our Dockerfile as is.
+
+## 8. Versions
+
+The committed bot is always the current winner of our local testing. Each promotion is a commit with
+the evidence (numbers) that made it win.
+
+| Version | Date | Bot | Notes |
+|---|---|---|---|
+| 0.0-tools | 2026-11-29 | `greedy` baseline (placeholder) | tools only, not submitted |

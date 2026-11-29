@@ -1,0 +1,12 @@
+# Local-only training lab: experiments, variants, logs. Never committed.
+/lab/
+
+# Simulator and docker-test outputs
+/runs/
+*.report.json
+*.log
+
+# Build outputs
+/agent
+/sim
+/analyze
