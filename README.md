@@ -8,7 +8,7 @@ mechanics, and how to use the tools. It is kept up to date whenever a rule, an i
 changes.
 
 - **Team HEI-BOT** (Hari, Eyob, Irina). Ladder identifier `heibote64053` (the name our bot plays under).
-- **Ladder opens 2026-12-01 (expected 10:00). Mock final: 2026-12-06. Final: 2026-12-13.**
+- **Ladder opens 2026-11-30 at 10:00 (Helsinki). Mock final: 2026-12-06. Final: 2026-12-13.**
 - `gameHostRepo/` is an **untouched copy** of the official repository (`github.com/hivehelsinki/hive-arena`,
   copied 2026-11-28). Everything else is ours. Official docs: [gameHostRepo/readme.md](gameHostRepo/readme.md),
   [rules](gameHostRepo/docs/rules.md), [API](gameHostRepo/docs/API.md), [ladder](gameHostRepo/docs/ladder.md),
