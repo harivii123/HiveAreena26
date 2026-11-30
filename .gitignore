@@ -6,7 +6,5 @@
 *.report.json
 *.log
 
-# Build outputs
-/agent
-/sim
-/analyze
+# Build outputs (go build -o bin/...)
+/bin/
