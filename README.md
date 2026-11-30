@@ -7,7 +7,8 @@ engine (each one checked by a test against the official code), the facts about m
 mechanics, and how to use the tools. It is kept up to date whenever a rule, an intricacy or a tool
 changes.
 
-- **Mock final: 2026-12-06. Final: 2026-12-13.**
+- **Team HEI-BOT** (Hari, Eyob, Irina). Ladder identifier `heibote64053` (the name our bot plays under).
+- **Ladder opens 2026-11-30. Mock final: 2026-12-06. Final: 2026-12-13.**
 - `gameHostRepo/` is an **untouched copy** of the official repository (`github.com/hivehelsinki/hive-arena`,
   copied 2026-11-28). Everything else is ours. Official docs: [gameHostRepo/readme.md](gameHostRepo/readme.md),
   [rules](gameHostRepo/docs/rules.md), [API](gameHostRepo/docs/API.md), [ladder](gameHostRepo/docs/ladder.md),
@@ -290,4 +291,4 @@ the evidence (numbers) that made it win.
 | Version | Date | Bot | Notes |
 |---|---|---|---|
 | 0.0-tools | 2026-11-29 | `greedy` baseline (placeholder) | tools only, not submitted |
-| 0.1 | 2026-11-30 | `hei` | vs 0.0 (greedy): finished ahead in 100% of pairings in every format (2p 40, 3p 80, 4p 160, 6p 360; 95% CI lower bounds 91–98%); alone on 1-player maps 738 ± 71 flowers; never crashed, ≤ 42 ms per turn. Not submitted yet |
+| 0.1 | 2026-11-30 | `hei` | vs 0.0 (greedy): finished ahead in 100% of pairings in every format (2p 40, 3p 80, 4p 160, 6p 360; 95% CI lower bounds 91–98%); alone on 1-player maps 738 ± 71 flowers; never crashed, ≤ 42 ms per turn. Submitted 2026-11-30 (tag `v0.1`) |
