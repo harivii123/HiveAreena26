@@ -37,6 +37,12 @@ type EconomyParams struct {
 	Emergency     bool    `json:"emergency"`     // build a new hive when ours are sealed
 	HiveReserve   int     `json:"hiveReserve"`   // flowers not spent on bees from ReserveFrom (to afford a hive)
 	ReserveFrom   int     `json:"reserveFrom"`   //
+
+	// v0.2 knobs (0 / false: off)
+	ContestedMemory int  `json:"contestedMemory"`  // a field an enemy bee came near is taken fully for this many turns
+	GuardRadius     int  `json:"guardRadius"`      // empty bees attack enemy bees adjacent to them within this distance of our hives
+	SealedUnseal    bool `json:"sealedUnseal"`     // when every door is blocked, all bees go and attack the walls
+	UnsealMaxPlayer int  `json:"unsealMaxPlayers"` // ... only in games with at most this many players (0: all)
 }
 
 func EconomyDefaults() EconomyParams {
@@ -59,6 +65,7 @@ type Forager struct {
 	stats     map[string]float64
 	site      *arena.Coords // where the next hive is being built
 	siteSince uint
+	contested map[arena.Coords]uint // field -> last turn an enemy bee was seen next to it
 }
 
 func NewWith(p EconomyParams, env bot.Env) *Forager {
@@ -66,7 +73,7 @@ func NewWith(p EconomyParams, env bot.Env) *Forager {
 	if log == nil {
 		log = bot.NopLogger{}
 	}
-	return &Forager{P: p, rng: rand.New(rand.NewSource(env.Seed)), log: log, W: bot.NewWorld(), stats: map[string]float64{}}
+	return &Forager{P: p, rng: rand.New(rand.NewSource(env.Seed)), log: log, W: bot.NewWorld(), stats: map[string]float64{}, contested: map[arena.Coords]uint{}}
 }
 
 // Rng is the bot's random generator (for composite strategies)
@@ -139,6 +146,46 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 		}
 	}
 
+	// Fields enemy bees come near: they will strip them, take everything
+	if P.ContestedMemory > 0 {
+		for _, e := range w.Enemies {
+			if e.Type != arena.BEE {
+				continue
+			}
+			if w.CellAt(e.Coords) == bot.Field {
+				b.contested[e.Coords] = w.Turn
+			}
+			for k := range 6 {
+				if n := bot.Neighbour(e.Coords, k); w.CellAt(n) == bot.Field {
+					b.contested[n] = w.Turn
+				}
+			}
+		}
+	}
+	floorOf := func(c arena.Coords) int {
+		if t, ok := b.contested[c]; ok && P.ContestedMemory > 0 && int(w.Turn-t) <= P.ContestedMemory {
+			return 0
+		}
+		return floor
+	}
+
+	// Sealed: every door blocked by walls; the walls to break
+	sealed := P.SealedUnseal && len(sealWalls) > 0 && OpenDoors(w) == 0 &&
+		(P.UnsealMaxPlayer == 0 || w.NumPlayers <= P.UnsealMaxPlayer)
+	var toWalls bot.Distances
+	if sealed {
+		var spots []arena.Coords
+		for c := range sealWalls {
+			for k := range 6 {
+				n := bot.Neighbour(c, k)
+				if i := bot.Idx(n); i >= 0 && !w.StaticBlocked(i) {
+					spots = append(spots, n)
+				}
+			}
+		}
+		toWalls = w.DistToAny(spots)
+	}
+
 	// Fields: estimated flowers and how many we may still take
 	type fieldState struct {
 		f     *bot.FieldInfo
@@ -157,7 +204,7 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 			continue
 		}
 		est := Estimate(w, f)
-		fs := &fieldState{f: f, est: est, avail: est - floor, trip: trip}
+		fs := &fieldState{f: f, est: est, avail: est - floorOf(f.Coords), trip: trip}
 		fields[f.Coords] = fs
 		fieldOrder = append(fieldOrder, fs)
 	}
@@ -188,6 +235,51 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 				continue
 			}
 		}
+		// Sealed in: every bee breaks walls
+		if sealed {
+			done := false
+			for k := range 6 {
+				if sealWalls[bot.Neighbour(c, k)] {
+					p.Act(arena.Order{Type: arena.ATTACK, Coords: c, Direction: bot.Dirs[k]}, bot.PrioAttack)
+					b.stats["unseal"]++
+					done = true
+					break
+				}
+			}
+			if !done && toWalls.At(c) > 0 {
+				p.Move(c, toWalls, bot.PrioMove)
+				done = true
+			}
+			if done {
+				continue
+			}
+		}
+		// Guard: stun enemy bees near our hives before they act
+		if P.GuardRadius > 0 && !bee.HasFlower {
+			attacked := false
+			for k := range 6 {
+				n := bot.Neighbour(c, k)
+				e, ok := enemyAt[n]
+				if !ok || e.Type != arena.BEE {
+					continue
+				}
+				near := false
+				for _, h := range w.Hives {
+					if h.Distance(n) <= P.GuardRadius {
+						near = true
+					}
+				}
+				if near {
+					p.Act(arena.Order{Type: arena.ATTACK, Coords: c, Direction: bot.Dirs[k]}, bot.PrioAttack)
+					b.stats["guard"]++
+					attacked = true
+					break
+				}
+			}
+			if attacked {
+				continue
+			}
+		}
 		switch {
 		case bee.HasFlower && w.AdjacentToOwnHive(c):
 			p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioDeliver)
@@ -195,7 +287,7 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 		case bee.HasFlower:
 			p.Move(c, toHive, bot.PrioMove)
 		default:
-			if fs := fields[c]; fs != nil && fs.est > floor && remaining > toHive.At(c)+P.ReserveEnd {
+			if fs := fields[c]; fs != nil && fs.est > floorOf(c) && remaining > toHive.At(c)+P.ReserveEnd {
 				p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioForage)
 				fs.avail--
 				b.stats["pickup"]++

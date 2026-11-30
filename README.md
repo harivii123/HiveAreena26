@@ -292,3 +292,4 @@ the evidence (numbers) that made it win.
 |---|---|---|---|
 | 0.0-tools | 2026-11-29 | `greedy` baseline (placeholder) | tools only, not submitted |
 | 0.1 | 2026-11-30 | `hei` | vs 0.0 (greedy): finished ahead in 100% of pairings in every format (2p 40, 3p 80, 4p 160, 6p 360; 95% CI lower bounds 91–98%); alone on 1-player maps 738 ± 71 flowers; never crashed, ≤ 42 ms per turn. Submitted 2026-11-30 (tag `v0.1`) |
+| 0.2 | 2026-11-30 | `hei` | vs 0.1: 2p finished ahead in 72% of 80 games (95% CI 62–81%), flowers 239 vs 74; 3p/4p/6p identical games (verified on the same maps). Never crashed, ≤ 31 ms per turn |

@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	bot.Register(bot.Strategy{Name: "hei", Doc: "our bot (HEI BOT)", New: New})
+	bot.Register(bot.Strategy{Name: "hei", Doc: "our bot (HEI-BOT)", New: New})
 }
 
 type Params struct {
@@ -28,6 +28,8 @@ type Params struct {
 func Defaults() Params {
 	e := EconomyDefaults()
 	e.Expand = true
+	e.SealedUnseal = true
+	e.UnsealMaxPlayer = 2
 	return Params{EconomyParams: e, SealBees: 1, SealStart: 0, SealStop: 1000, Reserve: 0, Park: true, MaxPlayers: 2}
 }
 

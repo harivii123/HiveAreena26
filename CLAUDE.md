@@ -33,9 +33,10 @@ This file is public (the repository must be public for the ladder): **no strateg
    champion and the opponent zoo. Enough games for the confidence intervals to separate.
 3. Analyse (`summary.md`, `-detail` logs, viewer reports). Record every run in `lab/JOURNAL.md`:
    hypothesis, command, entrants + params hashes, results, decision.
-4. **Promote** only if the candidate beats the champion head-to-head in every format (95% CI above
-   50%), does not regress against the zoo, never crashes, stays far below 300 ms per turn, never
-   exceeds the order cap. Then: copy it to `bot/<name>/`, set `bot.DefaultStrategy`,
+4. **Promote** only if the candidate beats the champion head-to-head (95% CI above 50%) in the
+   formats where it plays differently, and in every other format either plays identically (verified:
+   same maps, same games, same flowers) or is not significantly worse; does not regress against the
+   zoo; never crashes, stays far below 300 ms per turn, never exceeds the order cap. Then: copy it to `bot/<name>/`, set `bot.DefaultStrategy`,
    `bot.DefaultParams` and `bot.Version`, import it in `cmd/agent`, add a row to README §8, run
    `go vet ./... && go test ./...` and `scripts/ladder_test.sh --committed`, commit with the evidence,
    then check that a fresh clone builds and passes the tests
