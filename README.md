@@ -213,7 +213,8 @@ bot/             the bot core: strategy interface and registry, world memory (wi
                  inference), path finding, order planner
 bot/hei/         our bot (HEI BOT): the current winner, played by the agent by default
 bot/baseline/    generic reference opponents: random (the official template), greedy (naive forager)
-cmd/agent/       the program the ladder runs: joins, plays, never crashes
+agent/           the agent loop (joins, plays, never crashes), shared by cmd/agent and lab builds
+cmd/agent/       the program the ladder runs (agent/ with our strategies registered)
 cmd/sim/         the simulator (in-process games with the official engine)
 cmd/analyze/     summaries of simulator runs
 cmd/mapstats/    statistics of the official map generator

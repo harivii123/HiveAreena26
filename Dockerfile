@@ -7,6 +7,7 @@ COPY go.mod go.sum ./
 COPY gameHostRepo/go.mod gameHostRepo/go.sum ./gameHostRepo/
 COPY gameHostRepo/arena ./gameHostRepo/arena
 COPY bot ./bot
+COPY agent ./agent
 COPY cmd/agent ./cmd/agent
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /agent ./cmd/agent
 
