@@ -35,6 +35,8 @@ type Planner struct {
 	spawns   []spawnReq
 	seq      int
 	avoid    map[*int16]Distances
+	// cells blocked for detours: static obstacles and bees
+	beeBlocked []bool
 }
 
 type planned struct {
@@ -209,12 +211,14 @@ func (p *Planner) avoiding(dist Distances) Distances {
 			goals = append(goals, At(i))
 		}
 	}
-	d := BFS(goals, func(i int) bool {
-		if e := p.w.entities[i]; e != nil && e.Type == arena.BEE {
-			return false
+	if p.beeBlocked == nil {
+		p.beeBlocked = make([]bool, GridSize)
+		for i := range p.beeBlocked {
+			e := p.w.entities[i]
+			p.beeBlocked[i] = p.w.blocked[i] || (e != nil && e.Type == arena.BEE)
 		}
-		return p.w.Passable(i)
-	})
+	}
+	d := BFSBlocked(goals, p.beeBlocked)
 	p.avoid[key] = d
 	return d
 }

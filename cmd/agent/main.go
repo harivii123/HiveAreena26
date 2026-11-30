@@ -28,6 +28,7 @@ import (
 
 	"github.com/harivii123/HiveAreena26/bot"
 	_ "github.com/harivii123/HiveAreena26/bot/baseline"
+	_ "github.com/harivii123/HiveAreena26/bot/hei"
 )
 
 // The time budget of a bot over a game on the ladder

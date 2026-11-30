@@ -1,0 +1,357 @@
+// Economy: fields, bees, deliveries, spawning.
+package hei
+
+import (
+	"math"
+	"math/rand"
+	"slices"
+
+	"github.com/hivehelsinki/hive-arena/arena"
+
+	"github.com/harivii123/HiveAreena26/bot"
+)
+
+type EconomyParams struct {
+	FieldFloor    int     `json:"fieldFloor"`    // flowers left on a field until StripTurn
+	StripTurn     int     `json:"stripTurn"`     // from this turn, take every flower
+	SpawnStopTurn int     `json:"spawnStopTurn"` // no spawns from this turn
+	MinBees       int     `json:"minBees"`       // spawn up to this many whatever the fields
+	MaxBees       int     `json:"maxBees"`       // never more
+	BeesPerField  float64 `json:"beesPerField"`  // target bees per useful field
+	MaxFieldDist  int     `json:"maxFieldDist"`  // ignore fields farther than this from our hives
+	MaxPerField   int     `json:"maxPerField"`   // bees heading to the same field
+	ReturnWeight  float64 `json:"returnWeight"`  // cost = dist(bee, field) + w * dist(field, hive)
+	FullBonus     float64 `json:"fullBonus"`     // cost bonus for untouched fields (they do not regrow)
+	Explore       bool    `json:"explore"`       // idle bees explore unknown cells
+	Retaliate     bool    `json:"retaliate"`     // empty bees attack adjacent enemy carriers
+	Unseal        bool    `json:"unseal"`        // attack walls next to our hives
+	ReserveEnd    int     `json:"reserveEnd"`    // turns kept to come back before the end
+
+	// Extra hives (hives.go)
+	Expand        bool    `json:"expand"`        // build hives near distant fields
+	MaxHives      int     `json:"maxHives"`      // at most this many hives (expansion)
+	ExpandStart   int     `json:"expandStart"`   // expansion window
+	ExpandStop    int     `json:"expandStop"`    //
+	ExpandReserve int     `json:"expandReserve"` // flowers kept besides the hive's cost
+	ExpandMinGain float64 `json:"expandMinGain"` // minimum trip savings of a site
+	Emergency     bool    `json:"emergency"`     // build a new hive when ours are sealed
+	HiveReserve   int     `json:"hiveReserve"`   // flowers not spent on bees from ReserveFrom (to afford a hive)
+	ReserveFrom   int     `json:"reserveFrom"`   //
+}
+
+func EconomyDefaults() EconomyParams {
+	return EconomyParams{
+		FieldFloor: 1, StripTurn: 960, SpawnStopTurn: 750, MinBees: 6, MaxBees: 30, BeesPerField: 0.7,
+		MaxFieldDist: 14, MaxPerField: 2, ReturnWeight: 1, FullBonus: 3, Explore: true, Retaliate: true,
+		Unseal: true, ReserveEnd: 2,
+		Expand: false, MaxHives: 3, ExpandStart: 50, ExpandStop: 600, ExpandReserve: 6, ExpandMinGain: 30,
+		Emergency: true, HiveReserve: 0, ReserveFrom: 0,
+	}
+}
+
+type Forager struct {
+	P EconomyParams
+	// ExtraBees: bees used by a composite strategy, added to the spawn target
+	ExtraBees int
+	rng       *rand.Rand
+	log       bot.Logger
+	W         *bot.World
+	stats     map[string]float64
+	site      *arena.Coords // where the next hive is being built
+	siteSince uint
+}
+
+func NewWith(p EconomyParams, env bot.Env) *Forager {
+	log := env.Log
+	if log == nil {
+		log = bot.NopLogger{}
+	}
+	return &Forager{P: p, rng: rand.New(rand.NewSource(env.Seed)), log: log, W: bot.NewWorld(), stats: map[string]float64{}}
+}
+
+// Rng is the bot's random generator (for composite strategies)
+func (b *Forager) Rng() *rand.Rand { return b.rng }
+
+func (b *Forager) Summary() map[string]any {
+	out := map[string]any{}
+	for k, v := range b.stats {
+		out[k] = v
+	}
+	out["radiusKnownTurn"] = b.stats["radiusKnownTurn"]
+	return out
+}
+
+// Estimate is the expected number of flowers on a field now: exact when
+// visible, else the last value seen plus the regrowth since
+func Estimate(w *bot.World, f *bot.FieldInfo) int {
+	if w.Visible(f.Coords) || f.Resources == 0 {
+		return int(f.Resources)
+	}
+	interval := int(w.Rules.RegrowInterval)
+	if interval == 0 {
+		return int(f.Resources)
+	}
+	ticks := int(w.Turn)/interval - int(f.Seen)/interval
+	return min(int(w.Rules.FieldFlowers), int(f.Resources)+ticks)
+}
+
+func (b *Forager) Think(view *arena.GameState, player int) []arena.Order {
+	w := b.W
+	w.Update(view, player)
+	if w.Radius > 0 && b.stats["radiusKnownTurn"] == 0 {
+		b.stats["radiusKnownTurn"] = float64(w.Turn) + 0.001
+	}
+	p := bot.NewPlanner(w, b.rng)
+	return b.Plan(p)
+}
+
+// Plan fills the planner with this turn's orders (other strategies reuse it
+// for the bees they do not use themselves)
+func (b *Forager) Plan(p *bot.Planner) []arena.Order {
+	w := b.W
+	P := b.P
+	turn := int(w.Turn)
+	remaining := int(w.Rules.MaxTurns) - turn
+	floor := P.FieldFloor
+	if turn >= P.StripTurn {
+		floor = 0
+	}
+
+	hiveAdj := w.HiveAdjacent()
+	toHive := w.DistToAny(hiveAdj)
+
+	// Enemy bees next to each cell, for attacks
+	enemyAt := map[arena.Coords]arena.Entity{}
+	for _, e := range w.Enemies {
+		enemyAt[e.Coords] = e.Entity
+	}
+
+	// Walls next to our hives (someone is sealing us)
+	sealWalls := map[arena.Coords]bool{}
+	if P.Unseal {
+		for _, h := range w.Hives {
+			for k := range 6 {
+				c := bot.Neighbour(h, k)
+				if e := w.EntityAt(c); e != nil && e.Type == arena.WALL {
+					sealWalls[c] = true
+				}
+			}
+		}
+	}
+
+	// Fields: estimated flowers and how many we may still take
+	type fieldState struct {
+		f     *bot.FieldInfo
+		est   int
+		avail int
+		trip  int // distance to the nearest hive door
+	}
+	fields := map[arena.Coords]*fieldState{}
+	var fieldOrder []*fieldState
+	for _, f := range w.FieldList() {
+		if !w.Foragable(f) {
+			continue
+		}
+		trip := toHive.At(f.Coords)
+		if trip < 0 || trip > P.MaxFieldDist {
+			continue
+		}
+		est := Estimate(w, f)
+		fs := &fieldState{f: f, est: est, avail: est - floor, trip: trip}
+		fields[f.Coords] = fs
+		fieldOrder = append(fieldOrder, fs)
+	}
+
+	b.planHive(p, toHive)
+
+	var idle []bot.Unit
+	busy := 0
+	for _, bee := range w.Bees {
+		c := bee.Coords
+		if p.Has(c) {
+			busy++ // used by a composite strategy
+			continue
+		}
+		// Steal from an adjacent enemy carrier
+		if P.Retaliate && !bee.HasFlower {
+			attacked := false
+			for k := range 6 {
+				n := bot.Neighbour(c, k)
+				if e, ok := enemyAt[n]; ok && e.Type == arena.BEE && e.HasFlower {
+					p.Act(arena.Order{Type: arena.ATTACK, Coords: c, Direction: bot.Dirs[k]}, bot.PrioAttack)
+					b.stats["attack"]++
+					attacked = true
+					break
+				}
+			}
+			if attacked {
+				continue
+			}
+		}
+		switch {
+		case bee.HasFlower && w.AdjacentToOwnHive(c):
+			p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioDeliver)
+			b.stats["deliver"]++
+		case bee.HasFlower:
+			p.Move(c, toHive, bot.PrioMove)
+		default:
+			if fs := fields[c]; fs != nil && fs.est > floor && remaining > toHive.At(c)+P.ReserveEnd {
+				p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioForage)
+				fs.avail--
+				b.stats["pickup"]++
+				continue
+			}
+			// Break a wall sealing our hive
+			if len(sealWalls) > 0 {
+				done := false
+				for k := range 6 {
+					if sealWalls[bot.Neighbour(c, k)] {
+						p.Act(arena.Order{Type: arena.ATTACK, Coords: c, Direction: bot.Dirs[k]}, bot.PrioAttack)
+						b.stats["unseal"]++
+						done = true
+						break
+					}
+				}
+				if done {
+					continue
+				}
+			}
+			idle = append(idle, bee)
+		}
+	}
+
+	// Idle bees: pick fields by cost, within each field's capacity
+	type pair struct {
+		bee  bot.Unit
+		fs   *fieldState
+		cost float64
+	}
+	var pairs []pair
+	for _, fs := range fieldOrder {
+		if fs.avail <= 0 {
+			continue
+		}
+		d := w.DistTo(fs.f.Coords)
+		for _, bee := range idle {
+			dd := d.At(bee.Coords)
+			if dd < 0 {
+				continue
+			}
+			// Time to get there, forage, and come back before the end
+			if dd+1+fs.trip+1+P.ReserveEnd > remaining {
+				continue
+			}
+			cost := float64(dd) + P.ReturnWeight*float64(fs.trip)
+			if fs.est >= int(w.Rules.FieldFlowers) {
+				cost -= P.FullBonus
+			}
+			pairs = append(pairs, pair{bee, fs, cost})
+		}
+	}
+	slices.SortStableFunc(pairs, func(a, c pair) int {
+		if a.cost != c.cost {
+			if a.cost < c.cost {
+				return -1
+			}
+			return 1
+		}
+		return bot.CompareCoords(a.bee.Coords, c.bee.Coords)
+	})
+	assigned := map[arena.Coords]bool{}
+	heading := map[arena.Coords]int{}
+	for _, pr := range pairs {
+		if assigned[pr.bee.Coords] || pr.fs.avail <= 0 || heading[pr.fs.f.Coords] >= P.MaxPerField {
+			continue
+		}
+		assigned[pr.bee.Coords] = true
+		heading[pr.fs.f.Coords]++
+		pr.fs.avail--
+		p.MoveTo(pr.bee.Coords, pr.fs.f.Coords, bot.PrioMove)
+	}
+
+	// The others: explore, else wait near the fields (off the hive's doors)
+	frontier := []arena.Coords{}
+	if P.Explore {
+		frontier = w.Frontier()
+	}
+	taken := map[arena.Coords]bool{}
+	var waitTargets []arena.Coords
+	for _, fs := range fieldOrder {
+		if fs.est > 0 {
+			waitTargets = append(waitTargets, fs.f.Coords)
+		}
+	}
+	var toWait bot.Distances
+	for _, bee := range idle {
+		if assigned[bee.Coords] {
+			continue
+		}
+		if len(frontier) > 0 {
+			d := w.DistTo(bee.Coords)
+			best, bestDist := arena.Coords{}, -1
+			for _, f := range frontier {
+				if dd := d.At(f); dd > 0 && !taken[f] && (bestDist < 0 || dd < bestDist) {
+					best, bestDist = f, dd
+				}
+			}
+			if bestDist > 0 && bestDist+toHive.At(best) < remaining {
+				taken[best] = true
+				p.MoveTo(bee.Coords, best, bot.PrioMove)
+				b.stats["explore"]++
+				continue
+			}
+		}
+		if w.AdjacentToOwnHive(bee.Coords) && len(waitTargets) > 0 {
+			if toWait == nil {
+				toWait = w.DistToAny(waitTargets)
+			}
+			p.Move(bee.Coords, toWait, bot.PrioMove)
+			b.stats["wait"]++
+			continue
+		}
+		p.Stay(bee.Coords)
+		b.stats["idle"]++
+	}
+
+	// Spawning: enough bees for the useful fields, while there is time
+	useful := 0
+	for _, fs := range fieldOrder {
+		if fs.est > floor || (fs.est > 0 && turn < P.StripTurn) {
+			useful++
+		}
+	}
+	target := int(math.Round(P.BeesPerField * float64(useful)))
+	target = max(P.MinBees, min(P.MaxBees, target)) + b.ExtraBees
+	if turn < P.SpawnStopTurn && len(w.Bees) < target && len(w.Hives) > 0 {
+		var goals []arena.Coords
+		for _, fs := range fieldOrder {
+			if fs.avail > 0 {
+				goals = append(goals, fs.f.Coords)
+			}
+		}
+		prefer := w.DistToAny(goals)
+		budget := int(w.Resources)
+		if turn >= P.ReserveFrom {
+			budget -= P.HiveReserve
+		}
+		if b.site != nil {
+			budget -= int(w.Rules.HiveCost) // saving for the hive being built
+		}
+		want := target - len(w.Bees)
+		for _, h := range w.Hives {
+			if budget < int(w.Rules.BeeCost) || want <= 0 {
+				break
+			}
+			budget -= int(w.Rules.BeeCost)
+			want--
+			p.Spawn(h, prefer, bot.PrioSpawn)
+			b.stats["spawn"]++
+		}
+	}
+
+	if turn%100 == 0 {
+		b.log.Event(w.Turn, "status", map[string]any{"bees": len(w.Bees), "target": target, "useful": useful,
+			"flowers": w.Resources, "radius": w.Radius, "idle": len(idle) - len(assigned)})
+	}
+	return p.Orders()
+}

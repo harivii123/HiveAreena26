@@ -25,6 +25,7 @@ type FieldInfo struct {
 	Coords    arena.Coords
 	Resources uint
 	Seen      uint // turn it was last seen
+	Inferred  bool // known from the map's symmetry, never seen
 }
 
 // Unit is one of the player's own bees this turn
@@ -63,6 +64,7 @@ type World struct {
 
 	entities  []*arena.Entity // by grid index, this turn's visible entities
 	visible   []uint32        // by grid index: turn+1 when visible
+	blocked   []bool          // by grid index: StaticBlocked, computed once per turn
 	distCache map[int]Distances
 	frontier  []arena.Coords
 	hiveAdj   []arena.Coords
@@ -70,6 +72,20 @@ type World struct {
 	// Bees that could not move, by cell: this turn's (filled by the planner)
 	// and the previous turn's (a bee still in that cell was stuck there)
 	stuck, stuckPrev map[arena.Coords]int
+
+	// Map symmetry (see symmetry.go): known once Radius > 0
+	StartHive arena.Coords // our first hive (the base)
+	Radius    int          // of the map, 0 while unknown
+	// The radii still possible while Radius is unknown
+	RadiusCandidates []int
+	Center           arena.Coords   // of the map
+	Bases            []arena.Coords // every player's base, ours included
+	EnemyBases       []arena.Coords
+	Inferred         []bool // by grid index: terrain known from symmetry, not seen
+	hasStart         bool
+	syms             []func(cube) cube
+	symDone          bool // no (more) inference possible
+	symCopied        []bool
 }
 
 func NewWorld() *World {
@@ -80,6 +96,9 @@ func NewWorld() *World {
 		walls:      map[arena.Coords]int{},
 		entities:   make([]*arena.Entity, GridSize),
 		visible:    make([]uint32, GridSize),
+		blocked:    make([]bool, GridSize),
+		Inferred:   make([]bool, GridSize),
+		symCopied:  make([]bool, GridSize),
 		stuck:      map[arena.Coords]int{},
 	}
 }
@@ -114,12 +133,11 @@ func (w *World) Update(view *arena.GameState, player int) {
 	w.stuckPrev, w.stuck = w.stuck, map[arena.Coords]int{}
 
 	mark := uint32(view.Turn) + 1
-	for _, c := range SortedCoords(view.Hexes) {
+	for c, hex := range view.Hexes {
 		i := Idx(c)
 		if i < 0 {
 			continue
 		}
-		hex := view.Hexes[c]
 		w.cells[i] = terrainCell(hex.Terrain)
 		w.visible[i] = mark
 		if hex.Terrain == arena.FIELD {
@@ -128,7 +146,7 @@ func (w *World) Update(view *arena.GameState, player int) {
 				f = &FieldInfo{Coords: c}
 				w.Fields[c] = f
 			}
-			f.Resources, f.Seen = hex.Resources, view.Turn
+			f.Resources, f.Seen, f.Inferred = hex.Resources, view.Turn, false
 		}
 		delete(w.walls, c)
 		e := hex.Entity
@@ -154,6 +172,12 @@ func (w *World) Update(view *arena.GameState, player int) {
 		}
 	}
 
+	// Fixed orders (map iteration is random)
+	slices.SortFunc(w.Bees, func(a, b Unit) int { return CompareCoords(a.Coords, b.Coords) })
+	slices.SortFunc(w.Hives, CompareCoords)
+	slices.SortFunc(w.Walls, CompareCoords)
+	slices.SortFunc(w.Enemies, func(a, b Enemy) int { return CompareCoords(a.Coords, b.Coords) })
+
 	// Cells within sight of our entities but absent from the view are outside the map
 	fov := view.Rules.FieldOfView
 	inferVoid := func(center arena.Coords) {
@@ -177,6 +201,29 @@ func (w *World) Update(view *arena.GameState, player int) {
 	}
 	for _, wl := range w.Walls {
 		inferVoid(wl)
+	}
+	if !w.hasStart && len(w.Hives) > 0 {
+		w.StartHive, w.hasStart = w.Hives[0], true
+	}
+	w.inferSymmetry()
+	w.computeBlocked()
+}
+
+// computeBlocked marks the cells that cannot be walked through as far as we
+// know: not walkable terrain (or unknown), a hive, or a wall last seen there
+func (w *World) computeBlocked() {
+	for i, cell := range w.cells {
+		w.blocked[i] = !cell.Walkable() || (w.entities[i] != nil && w.entities[i].Type != arena.BEE)
+	}
+	for c := range w.EnemyHives {
+		if i := Idx(c); i >= 0 {
+			w.blocked[i] = true
+		}
+	}
+	for c := range w.walls {
+		if i := Idx(c); i >= 0 {
+			w.blocked[i] = true
+		}
 	}
 }
 
@@ -204,20 +251,7 @@ func (w *World) Visible(c arena.Coords) bool {
 
 // StaticBlocked reports whether a cell can never be walked through as far as
 // we know: not walkable terrain (or unknown), a hive, or a wall last seen there
-func (w *World) StaticBlocked(i int) bool {
-	if !w.cells[i].Walkable() {
-		return true
-	}
-	if e := w.entities[i]; e != nil && e.Type != arena.BEE {
-		return true
-	}
-	c := At(i)
-	if _, ok := w.EnemyHives[c]; ok {
-		return true
-	}
-	_, wall := w.walls[c]
-	return wall
-}
+func (w *World) StaticBlocked(i int) bool { return w.blocked[i] }
 
 // Passable is the path-finding filter: known walkable cells without buildings
 // (bees are ignored: they move)
@@ -230,7 +264,7 @@ func (w *World) DistTo(target arena.Coords) Distances {
 	if d, ok := w.distCache[i]; ok {
 		return d
 	}
-	d := BFS([]arena.Coords{target}, w.Passable)
+	d := BFSBlocked([]arena.Coords{target}, w.blocked)
 	w.distCache[i] = d
 	return d
 }
@@ -241,7 +275,7 @@ func (w *World) Stuck(c arena.Coords) int { return w.stuckPrev[c] }
 
 // DistToAny returns the distances to the nearest of several cells (not cached)
 func (w *World) DistToAny(targets []arena.Coords) Distances {
-	return BFS(targets, w.Passable)
+	return BFSBlocked(targets, w.blocked)
 }
 
 // HiveAdjacent returns the walkable cells next to our hives, where bees

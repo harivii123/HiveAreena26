@@ -104,9 +104,10 @@ func (b *greedyBot) Think(view *arena.GameState, player int) []arena.Order {
 		dist  int
 	}
 	var pairs []pair
+	fieldList := w.FieldList()
 	for _, bee := range idle {
 		d := w.DistTo(bee.Coords) // distances are symmetric
-		for _, f := range w.FieldList() {
+		for _, f := range fieldList {
 			if f.Resources == 0 || !w.Foragable(f) {
 				continue
 			}

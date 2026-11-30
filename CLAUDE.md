@@ -35,7 +35,9 @@ This file is public (the repository must be public for the ladder): **no strateg
    50%), does not regress against the zoo, never crashes, stays far below 300 ms per turn, never
    exceeds the order cap. Then: copy it to `bot/<name>/`, set `bot.DefaultStrategy`,
    `bot.DefaultParams` and `bot.Version`, import it in `cmd/agent`, add a row to README §8, run
-   `go vet ./... && go test ./...` and `scripts/ladder_test.sh --committed`, commit with the evidence.
+   `go vet ./... && go test ./...` and `scripts/ladder_test.sh --committed`, commit with the evidence,
+   then check that a fresh clone builds and passes the tests
+   (`git clone -q . /tmp/fresh && cd /tmp/fresh && go vet ./... && go test ./...`).
 5. Rolling back = a new commit restoring the previous winner (see README §6: tagging an old commit
    does not roll back on the ladder).
 

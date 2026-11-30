@@ -3,11 +3,11 @@ package bot
 import "github.com/hivehelsinki/hive-arena/arena"
 
 // The grid indexes coordinates densely, for fast path finding. Random maps
-// have a radius of at most 14: rows 0..28, columns 0..57. The grid is larger,
-// for safety; coordinates outside it are treated as outside the map.
+// have a radius of at most 14: rows 0..28, columns 0..56. Coordinates
+// outside the grid are treated as outside the map.
 const (
-	gridRows = 64
-	gridCols = 128
+	gridRows = 32
+	gridCols = 64
 	GridSize = gridRows * gridCols
 )
 
@@ -51,6 +51,40 @@ func (d Distances) At(c arena.Coords) int {
 		return -1
 	}
 	return int(d[i])
+}
+
+// BFSBlocked computes the distances from the sources (always at distance 0)
+// through the cells that are not blocked
+func BFSBlocked(sources []arena.Coords, blocked []bool) Distances {
+	dist := make(Distances, GridSize)
+	for i := range dist {
+		dist[i] = -1
+	}
+	queue := make([]int32, 0, 512)
+	for _, s := range sources {
+		if i := Idx(s); i >= 0 && dist[i] < 0 {
+			dist[i] = 0
+			queue = append(queue, int32(i))
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		i := int(queue[head])
+		row, col := i/gridCols, i%gridCols
+		next := dist[i] + 1
+		for k := range 6 {
+			r, c := row+dirOffsets[k].Row, col+dirOffsets[k].Col
+			if r < 0 || c < 0 || r >= gridRows || c >= gridCols {
+				continue
+			}
+			j := r*gridCols + c
+			if dist[j] >= 0 || blocked[j] {
+				continue
+			}
+			dist[j] = next
+			queue = append(queue, int32(j))
+		}
+	}
+	return dist
 }
 
 // BFS computes the distances from the sources (always at distance 0) through

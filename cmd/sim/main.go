@@ -11,6 +11,7 @@ package main
 import (
 	"github.com/harivii123/HiveAreena26/analysis"
 	_ "github.com/harivii123/HiveAreena26/bot/baseline"
+	_ "github.com/harivii123/HiveAreena26/bot/hei"
 	"github.com/harivii123/HiveAreena26/sim"
 )
 

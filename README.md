@@ -208,7 +208,9 @@ CLAUDE.md        working rules for Claude Code sessions
 Dockerfile       the ladder image (root, as the ladder expects)
 go.mod           uses ./gameHostRepo for the official engine (replace directive)
 gameHostRepo/    the official repository, untouched
-bot/             the bot core: strategy interface and registry, world memory, path finding, order planner
+bot/             the bot core: strategy interface and registry, world memory (with map symmetry
+                 inference), path finding, order planner
+bot/hei/         our bot (HEI BOT): the current winner, played by the agent by default
 bot/baseline/    generic reference opponents: random (the official template), greedy (naive forager)
 cmd/agent/       the program the ladder runs: joins, plays, never crashes
 cmd/sim/         the simulator (in-process games with the official engine)
@@ -244,8 +246,9 @@ go run ./cmd/sim -players 2 -seeds 20 -bot greedy -bot 'capped=greedy:{"maxBees"
 ```
 
 - `-bot label=strategy[:params.json|:{json}]`, repeated. Unknown parameters are refused.
-- `-mode rotate` (default): every entrant plays every seat on every map; `-mode sample`: random
-  lineups among more entrants than seats.
+- `-mode rotate` (default): every entrant plays every seat on every map (at most as many entrants
+  as seats); `-mode combos`: a round robin, every group of entrants that fits the seats, each in every
+  seat order; `-mode sample`: random lineups among more entrants than seats.
 - Output in `lab/runs/<date>-<name>/` (or `-out`): `run.json` (command, commit, entrants with their
   effective parameters and hash), `results.jsonl` (one line per game: places, flowers, spent,
   delivered, bees, order statuses, think time, a timeline every 25 turns, the bot's own summary),
@@ -254,8 +257,7 @@ go run ./cmd/sim -players 2 -seeds 20 -bot greedy -bot 'capped=greedy:{"maxBees"
   `cd gameHostRepo && go run ./viewer --file ../lab/runs/<run>/reports/<game>.json`.
 - Summary: win rate with 95% confidence interval, mean place, flowers, spending, head-to-head (with
   confidence intervals), the economy over time, failed orders by status, think time.
-- Speed on 4 cores: a 2-player game takes a fraction of a second; 6-player games with ~50 bees each
-  take a couple of seconds (mostly the engine's visibility computation).
+- Speed on 4 cores: a 2-player game takes a fraction of a second, a 6-player game one to two seconds.
 
 ```bash
 go run ./cmd/analyze lab/runs/<run>
@@ -288,3 +290,4 @@ the evidence (numbers) that made it win.
 | Version | Date | Bot | Notes |
 |---|---|---|---|
 | 0.0-tools | 2026-11-29 | `greedy` baseline (placeholder) | tools only, not submitted |
+| 0.1 | 2026-11-30 | `hei` | vs 0.0 (greedy): finished ahead in 100% of pairings in every format (2p 40, 3p 80, 4p 160, 6p 360; 95% CI lower bounds 91–98%); alone on 1-player maps 738 ± 71 flowers; never crashed, ≤ 42 ms per turn. Not submitted yet |
