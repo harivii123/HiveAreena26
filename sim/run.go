@@ -53,8 +53,9 @@ type RunInfo struct {
 // Schedule lists the games of a run. "rotate": every entrant plays every seat
 // (entrants fill the seats in turn: needs at most as many entrants as seats);
 // "combos": every group of n entrants, each in every seat order (a round
-// robin: needs at least as many entrants as seats); "sample": each game
-// draws its players among the entrants, like the ladder.
+// robin: needs at least as many entrants as seats); "gauntlet": the first
+// entrant against opponents drawn from the others (a mini-ladder for one
+// candidate); "sample": each game draws its players among the entrants.
 func Schedule(entrants []Entrant, opt Options) ([]GameSpec, error) {
 	var specs []GameSpec
 	k := len(entrants)
@@ -88,6 +89,28 @@ func Schedule(entrants []Entrant, opt Options) ([]GameSpec, error) {
 							GameSeed: mix(int64(n), mapSeed, int64(ci), int64(r)), Seats: seats})
 					}
 				}
+			case "gauntlet":
+				// The first entrant plays every game; the other seats are drawn
+				// from the other entrants (without repeats when there are
+				// enough), the first entrant's seat at random. The draw depends
+				// only on the format, the map and the pool: two candidates run
+				// with the same pool meet the same line-ups.
+				if k < 2 {
+					return nil, fmt.Errorf("gauntlet: needs a candidate and at least one opponent")
+				}
+				rng := rand.New(rand.NewSource(mix(int64(n), mapSeed, 77)))
+				pool := rng.Perm(k - 1)
+				seats := make([]int, n)
+				for i := 1; i < n; i++ {
+					seats[i] = 1 + pool[(i-1)%(k-1)]
+					if i-1 >= k-1 {
+						seats[i] = 1 + rng.Intn(k-1)
+					}
+				}
+				me := rng.Intn(n)
+				seats[0], seats[me] = seats[me], 0
+				specs = append(specs, GameSpec{ID: fmt.Sprintf("p%d-s%d-g", n, mapSeed), Players: n, MapSeed: mapSeed,
+					GameSeed: mix(int64(n), mapSeed, 77), Seats: seats})
 			case "sample":
 				if k < n {
 					return nil, fmt.Errorf("sample: %d entrants for %d seats", k, n)
@@ -217,7 +240,7 @@ func Main(summarize func(dir string) error) {
 	flag.StringVar(&players, "players", "2", "players per game, comma-separated (1, 2, 3, 4, 6)")
 	flag.IntVar(&opt.Seeds, "seeds", 50, "maps per player count")
 	flag.Int64Var(&opt.SeedStart, "seed-start", 1, "first map seed")
-	flag.StringVar(&opt.Mode, "mode", "rotate", "rotate (every entrant in every seat), combos (round robin of every group) or sample (random lineups)")
+	flag.StringVar(&opt.Mode, "mode", "rotate", "rotate (every entrant in every seat), combos (round robin of every group), gauntlet (the first entrant against random line-ups of the others) or sample (random line-ups)")
 	flag.IntVar(&opt.Workers, "workers", runtime.NumCPU(), "games played in parallel")
 	flag.StringVar(&opt.Name, "name", "run", "run name (used in the output directory)")
 	flag.StringVar(&opt.OutDir, "out", "", "output directory (default lab/runs/<date>-<name>)")

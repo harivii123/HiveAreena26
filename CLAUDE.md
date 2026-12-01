@@ -29,12 +29,15 @@ This file is public (the repository must be public for the ladder): **no strateg
 ## Loop
 
 1. Idea → implement in `lab/bots/<name>/` (register it in `lab/cmd/sim/main.go`).
-2. Run with `go run ./lab/cmd/sim` on fixed seed suites, all formats (2, 3, 4, 6), against the
-   champion and the opponent zoo. Enough games for the confidence intervals to separate.
+2. Run with `go run ./lab/cmd/sim` on fixed seed suites, all formats (2, 3, 4, 6): against a broad,
+   fixed pool of playing styles (generic styles, several versions of the real teams, our own past
+   versions; `-mode gauntlet`), not only against the teams on the ladder today (more will join), and
+   in real matches against the current teams' images. Enough games for the intervals to separate.
 3. Analyse (`summary.md`, `-detail` logs, viewer reports). Record every run in `lab/JOURNAL.md`:
    hypothesis, command, entrants + params hashes, results, decision.
-4. **Promote** only if the candidate beats the champion head-to-head (95% CI above 50%) in the
-   formats where it plays differently, and in every other format either plays identically (verified:
+4. **Promote** only if the candidate is at least as good as the champion against the broad pool
+   (mean place per format) and beats it head-to-head (95% CI above 50%) in the formats where it
+   plays differently, and in every other format either plays identically (verified:
    same maps, same games, same flowers) or is not significantly worse; does not regress against the
    zoo; never crashes, stays far below 300 ms per turn, never exceeds the order cap. Then: copy it to `bot/<name>/`, set `bot.DefaultStrategy`,
    `bot.DefaultParams` and `bot.Version`, import it in `cmd/agent`, add a row to README §8, run

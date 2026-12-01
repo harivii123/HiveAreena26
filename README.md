@@ -250,7 +250,9 @@ go run ./cmd/sim -players 2 -seeds 20 -bot greedy -bot 'capped=greedy:{"maxBees"
 - `-bot label=strategy[:params.json|:{json}]`, repeated. Unknown parameters are refused.
 - `-mode rotate` (default): every entrant plays every seat on every map (at most as many entrants
   as seats); `-mode combos`: a round robin, every group of entrants that fits the seats, each in every
-  seat order; `-mode sample`: random lineups among more entrants than seats.
+  seat order; `-mode gauntlet`: the first entrant plays every game against opponents drawn at random
+  from the others (a mini-ladder for one candidate; the same pool and seeds give the same line-ups);
+  `-mode sample`: random lineups among more entrants than seats.
 - Output in `lab/runs/<date>-<name>/` (or `-out`): `run.json` (command, commit, entrants with their
   effective parameters and hash), `results.jsonl` (one line per game: places, flowers, spent,
   delivered, bees, order statuses, think time, a timeline every 25 turns, the bot's own summary),
