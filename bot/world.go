@@ -278,6 +278,17 @@ func (w *World) DistToAny(targets []arena.Coords) Distances {
 	return BFSBlocked(targets, w.blocked)
 }
 
+// DistOptimistic returns the distances to the nearest target, treating cells
+// never seen (and not known to be outside the map) as walkable: for heading
+// across unexplored ground
+func (w *World) DistOptimistic(targets []arena.Coords) Distances {
+	blocked := make([]bool, GridSize)
+	for i := range blocked {
+		blocked[i] = w.blocked[i] && w.cells[i] != Unknown
+	}
+	return BFSBlocked(targets, blocked)
+}
+
 // HiveAdjacent returns the walkable cells next to our hives, where bees
 // deliver their flowers
 func (w *World) HiveAdjacent() []arena.Coords {

@@ -100,11 +100,12 @@ func (p *Planner) Stay(c arena.Coords) {
 
 // MoveNow sends the bee at from one step in the k-th direction of Dirs, with
 // the given priority (an early move, e.g. to dodge an attack). The target
-// must be free now: no unit there, not reserved.
+// must be free now: no unit there, not reserved (a cell never seen counts as
+// free: the move fails if it is rock).
 func (p *Planner) MoveNow(from arena.Coords, k int, prio int) bool {
 	to := Neighbour(from, k)
 	i := Idx(to)
-	if p.acted[from] || i < 0 || p.reserved[i] || p.w.StaticBlocked(i) || p.w.entities[i] != nil {
+	if p.acted[from] || i < 0 || p.reserved[i] || (p.w.StaticBlocked(i) && p.w.cells[i] != Unknown) || p.w.entities[i] != nil {
 		return false
 	}
 	p.acted[from] = true
