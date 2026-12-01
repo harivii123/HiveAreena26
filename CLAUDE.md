@@ -66,4 +66,6 @@ This file is public (the repository must be public for the ladder): **no strateg
 - Docker: start the daemon with `dockerd > /tmp/dockerd.log 2>&1 &` if `docker info` fails.
   Containers cannot reach the internet here: `scripts/ladder_test.sh` handles it (`OFFLINE=1`).
   Docker Hub may answer 429 (rate limit): retry later, or `docker pull` the base images once.
+- Docker's build cache grows fast (tens of GB): run `docker builder prune -af` after building images and
+  watch `df -h /`. A full disk makes runs fail silently.
 - Commit and push the committed parts at the end of each work session: the container is temporary.
