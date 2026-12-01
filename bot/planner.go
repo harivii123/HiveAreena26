@@ -34,6 +34,8 @@ type Planner struct {
 	movers   []mover
 	spawns   []spawnReq
 	seq      int
+	// MovePrio is the priority band of resolved moves (default PrioMove)
+	MovePrio int
 	avoid    map[*int16]Distances
 	// cells blocked for detours: static obstacles and bees
 	beeBlocked []bool
@@ -64,6 +66,7 @@ func NewPlanner(w *World, rng *rand.Rand) *Planner {
 		reserved: make([]bool, GridSize),
 		vacated:  make([]bool, GridSize),
 		acted:    map[arena.Coords]bool{},
+		MovePrio: PrioMove,
 	}
 }
 
@@ -93,6 +96,24 @@ func (p *Planner) Stay(c arena.Coords) {
 	if i := Idx(c); i >= 0 {
 		p.reserved[i] = true
 	}
+}
+
+// MoveNow sends the bee at from one step in the k-th direction of Dirs, with
+// the given priority (an early move, e.g. to dodge an attack). The target
+// must be free now: no unit there, not reserved.
+func (p *Planner) MoveNow(from arena.Coords, k int, prio int) bool {
+	to := Neighbour(from, k)
+	i := Idx(to)
+	if p.acted[from] || i < 0 || p.reserved[i] || p.w.StaticBlocked(i) || p.w.entities[i] != nil {
+		return false
+	}
+	p.acted[from] = true
+	p.reserved[i] = true
+	if j := Idx(from); j >= 0 {
+		p.vacated[j] = true
+	}
+	p.fixed = append(p.fixed, planned{order: arena.Order{Type: arena.MOVE, Coords: from, Direction: Dirs[k]}, prio: prio, seq: p.next()})
+	return true
 }
 
 // Move asks the bee at from to take one step down the distance field. Bees
@@ -192,7 +213,7 @@ func (p *Planner) commit(m mover, k int) planned {
 	if from := Idx(m.from); from >= 0 {
 		p.vacated[from] = true
 	}
-	return planned{order: arena.Order{Type: arena.MOVE, Coords: m.from, Direction: Dirs[k]}, prio: PrioMove, seq: p.next()}
+	return planned{order: arena.Order{Type: arena.MOVE, Coords: m.from, Direction: Dirs[k]}, prio: p.MovePrio, seq: p.next()}
 }
 
 // avoiding returns the distances to the same goal as dist (its zero cells),
@@ -233,9 +254,9 @@ func (p *Planner) free(i int) bool {
 
 // Orders resolves the moves and spawns and returns all the orders, sorted
 func (p *Planner) Orders() []arena.Order {
-	// Every unit that does not move keeps its cell
+	// Every unit that does not move keeps its cell (cells left by MoveNow are free)
 	for c := range p.acted {
-		if i := Idx(c); i >= 0 {
+		if i := Idx(c); i >= 0 && !p.vacated[i] {
 			p.reserved[i] = true
 		}
 	}
