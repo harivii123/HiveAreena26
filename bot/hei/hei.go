@@ -56,7 +56,7 @@ type Params struct {
 }
 
 // defaultConfig is the configuration that won in the lab (profiles included)
-const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 20}, "4": {"parkStay": false, "maxBees": 20}, "6": {"parkStay": false, "maxBees": 20}}}`
+const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 12, "expand": false}, "4": {"parkStay": false, "maxBees": 12, "expand": false}, "6": {"parkStay": false, "maxBees": 12, "expand": false}}}`
 
 func Defaults() Params {
 	p := Params{EconomyParams: EconomyDefaults(), SealBees: 1, SealStart: 0, SealStop: 1000, Reserve: 0, Park: true, ParkStay: true,
