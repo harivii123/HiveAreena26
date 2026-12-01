@@ -50,11 +50,14 @@ func (b *Forager) planHive(p *bot.Planner, toHive bot.Distances) {
 		}
 	}
 	if b.site == nil {
+		if !emergency && P.ExpandSave && len(w.Bees) < P.ExpandAfterBees {
+			return
+		}
 		site, gain := b.chooseSite(toHive, emergency)
 		if site == nil || (!emergency && gain < P.ExpandMinGain) {
 			return
 		}
-		if !emergency && int(w.Resources) < int(w.Rules.HiveCost)+P.ExpandReserve {
+		if !emergency && !P.ExpandSave && int(w.Resources) < int(w.Rules.HiveCost)+P.ExpandReserve {
 			return
 		}
 		b.site, b.siteSince = site, w.Turn

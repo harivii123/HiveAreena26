@@ -43,6 +43,22 @@ type EconomyParams struct {
 	GuardRadius     int  `json:"guardRadius"`      // empty bees attack enemy bees adjacent to them within this distance of our hives
 	SealedUnseal    bool `json:"sealedUnseal"`     // when every door is blocked, all bees go and attack the walls
 	UnsealMaxPlayer int  `json:"unsealMaxPlayers"` // ... only in games with at most this many players (0: all)
+
+	// v0.3 knobs
+	ExpandSave      bool `json:"expandSave"`      // choose the site first, then save for the hive (no spawning meanwhile)
+	ExpandAfterBees int  `json:"expandAfterBees"` // ... once we have at least this many bees
+
+	// Combat knobs
+	SafeCarry  bool `json:"safeCarry"`  // carriers route around cells next to enemy bees
+	Escort     bool `json:"escort"`     // empty bees stun enemies threatening our carriers
+	HuntRadius int  `json:"huntRadius"` // idle bees chase enemy carriers this close (0: off)
+	Evade      bool `json:"evade"`      // a carrier next to an enemy bee moves first (attacks aim at cells)
+	MovesFirst bool `json:"movesFirst"` // all moves before attacks and pickups (dodges stuns)
+
+	// Territory: harvest only fields at most this much farther from our hives than
+	// from the nearest enemy hive (-99: off), and never within EnemyHiveAvoid of one
+	Territory      int `json:"territory"`
+	EnemyHiveAvoid int `json:"enemyHiveAvoid"`
 }
 
 func EconomyDefaults() EconomyParams {
@@ -52,6 +68,7 @@ func EconomyDefaults() EconomyParams {
 		Unseal: true, ReserveEnd: 2,
 		Expand: false, MaxHives: 3, ExpandStart: 50, ExpandStop: 600, ExpandReserve: 6, ExpandMinGain: 30,
 		Emergency: true, HiveReserve: 0, ReserveFrom: 0,
+		Territory: -99, EnemyHiveAvoid: 0,
 	}
 }
 
@@ -120,6 +137,9 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	turn := int(w.Turn)
 	remaining := int(w.Rules.MaxTurns) - turn
 	floor := P.FieldFloor
+	if P.MovesFirst {
+		p.MovePrio = bot.PrioDeliver + 2
+	}
 	if turn >= P.StripTurn {
 		floor = 0
 	}
@@ -131,6 +151,51 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	enemyAt := map[arena.Coords]arena.Entity{}
 	for _, e := range w.Enemies {
 		enemyAt[e.Coords] = e.Entity
+	}
+
+	// Carriers: a way home that avoids cells next to enemy bees
+	carryField := toHive
+	if P.SafeCarry {
+		danger := make([]bool, bot.GridSize)
+		anyDanger := false
+		for _, e := range w.Enemies {
+			if e.Type != arena.BEE {
+				continue
+			}
+			for k := -1; k < 6; k++ {
+				c := e.Coords
+				if k >= 0 {
+					c = bot.Neighbour(e.Coords, k)
+				}
+				if i := bot.Idx(c); i >= 0 {
+					danger[i] = true
+					anyDanger = true
+				}
+			}
+		}
+		if anyDanger {
+			blocked := make([]bool, bot.GridSize)
+			for i := range blocked {
+				blocked[i] = w.StaticBlocked(i) || danger[i]
+			}
+			carryField = bot.BFSBlocked(hiveAdj, blocked)
+		}
+	}
+
+	// Escorts: enemy bees next to one of our carriers
+	threats := map[arena.Coords]bool{}
+	if P.Escort {
+		for _, bee := range w.Bees {
+			if !bee.HasFlower {
+				continue
+			}
+			for k := range 6 {
+				n := bot.Neighbour(bee.Coords, k)
+				if e, ok := enemyAt[n]; ok && e.Type == arena.BEE {
+					threats[n] = true
+				}
+			}
+		}
 	}
 
 	// Walls next to our hives (someone is sealing us)
@@ -203,6 +268,18 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 		if trip < 0 || trip > P.MaxFieldDist {
 			continue
 		}
+		if P.Territory > -99 || P.EnemyHiveAvoid > 0 {
+			dOur, dEnemy := 1<<20, 1<<20
+			for _, h := range w.Hives {
+				dOur = min(dOur, h.Distance(f.Coords))
+			}
+			for h := range w.EnemyHives {
+				dEnemy = min(dEnemy, h.Distance(f.Coords))
+			}
+			if dEnemy <= P.EnemyHiveAvoid || (P.Territory > -99 && dOur > dEnemy+P.Territory) {
+				continue
+			}
+		}
 		est := Estimate(w, f)
 		fs := &fieldState{f: f, est: est, avail: est - floorOf(f.Coords), trip: trip}
 		fields[f.Coords] = fs
@@ -218,6 +295,62 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 		if p.Has(c) {
 			busy++ // used by a composite strategy
 			continue
+		}
+		// Evade: a carrier next to an enemy bee moves away before the attack lands
+		if P.Evade && bee.HasFlower && !w.AdjacentToOwnHive(c) {
+			threat := 0
+			for k := range 6 {
+				if e, ok := enemyAt[bot.Neighbour(c, k)]; ok && e.Type == arena.BEE {
+					threat++
+				}
+			}
+			if threat > 0 {
+				best, bestScore := -1, 0
+				for k := range 6 {
+					n := bot.Neighbour(c, k)
+					i := bot.Idx(n)
+					if i < 0 || w.StaticBlocked(i) || w.EntityAt(n) != nil {
+						continue
+					}
+					adj := 0
+					for j := range 6 {
+						if e, ok := enemyAt[bot.Neighbour(n, j)]; ok && e.Type == arena.BEE {
+							adj++
+						}
+					}
+					d := carryField.At(n)
+					if d < 0 {
+						d = toHive.At(n)
+					}
+					if d < 0 {
+						d = 99
+					}
+					score := adj*100 + d
+					if best < 0 || score < bestScore {
+						best, bestScore = k, score
+					}
+				}
+				if best >= 0 && p.MoveNow(c, best, bot.PrioDeliver+1) {
+					b.stats["evade"]++
+					continue
+				}
+			}
+		}
+		// Escort: stun an enemy threatening one of our carriers
+		if len(threats) > 0 && !bee.HasFlower {
+			escorted := false
+			for k := range 6 {
+				if n := bot.Neighbour(c, k); threats[n] {
+					p.Act(arena.Order{Type: arena.ATTACK, Coords: c, Direction: bot.Dirs[k]}, bot.PrioAttack-5)
+					b.stats["escort"]++
+					delete(threats, n)
+					escorted = true
+					break
+				}
+			}
+			if escorted {
+				continue
+			}
 		}
 		// Steal from an adjacent enemy carrier
 		if P.Retaliate && !bee.HasFlower {
@@ -285,7 +418,7 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 			p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioDeliver)
 			b.stats["deliver"]++
 		case bee.HasFlower:
-			p.Move(c, toHive, bot.PrioMove)
+			p.Move(c, carryField, bot.PrioMove)
 		default:
 			if fs := fields[c]; fs != nil && fs.est > floorOf(c) && remaining > toHive.At(c)+P.ReserveEnd {
 				p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioForage)
@@ -374,9 +507,28 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 		}
 	}
 	var toWait bot.Distances
+	var huntTargets []arena.Coords
+	if P.HuntRadius > 0 {
+		for _, e := range w.Enemies {
+			if e.Type == arena.BEE && e.HasFlower {
+				huntTargets = append(huntTargets, e.Coords)
+			}
+		}
+	}
+	var toHunt bot.Distances
+	if len(huntTargets) > 0 {
+		toHunt = w.DistToAny(huntTargets)
+	}
 	for _, bee := range idle {
 		if assigned[bee.Coords] {
 			continue
+		}
+		if toHunt != nil {
+			if d := toHunt.At(bee.Coords); d > 1 && d <= P.HuntRadius {
+				p.Move(bee.Coords, toHunt, bot.PrioMove)
+				b.stats["hunt"]++
+				continue
+			}
 		}
 		if len(frontier) > 0 {
 			d := w.DistTo(bee.Coords)

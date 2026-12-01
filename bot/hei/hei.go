@@ -3,7 +3,9 @@ package hei
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/hivehelsinki/hive-arena/arena"
 
@@ -23,25 +25,82 @@ type Params struct {
 	Park      bool `json:"park"`      // without flowers, stand on a cell next to the enemy hive instead
 	// Seal only in games with at most this many players (0: always)
 	MaxPlayers int `json:"maxPlayers"`
+	// Our bees next to an enemy hive stay there (they block a door)
+	ParkStay bool `json:"parkStay"`
+	// Seal only while we know at most this many enemy hives (0: no limit)
+	SealMaxEnemyHives int `json:"sealMaxEnemyHives"`
+	// Stop building walls after ordering this many in total (0: no limit)
+	WallBudget int `json:"wallBudget"`
+	// At most this many of our bees stay parked next to enemy hives (0: no limit)
+	ParkMax int `json:"parkMax"`
+	// Park only in games with at most this many players (0: always)
+	ParkMaxPlayers int `json:"parkMaxPlayers"`
+	// Rush: from turn 0, RushBees bees park on the free cells around the enemy's
+	// home hive (before it can afford an expansion); parked bees wall the
+	// neighbouring ring cells when we have flowers. RushFillAfter: once we have
+	// this many bees, send more until the ring is full (0: never).
+	RushBees       int `json:"rushBees"`
+	RushMaxPlayers int `json:"rushMaxPlayers"`
+	RushFillAfter  int `json:"rushFillAfter"`
+	RushStop       int `json:"rushStop"`
+	RushKeep       int `json:"rushKeep"` // bees that never rush (the economy)
+	// Walls built by parked rushers: at most this many (0: no limit)
+	RushWallBudget int `json:"rushWallBudget"`
+	// Adaptive walls: from RushJudgeTurn, stop walling if the enemy home ring was
+	// fully closed in less than RushMinLock of the last 40 turns (0: never stop)
+	RushJudgeTurn int     `json:"rushJudgeTurn"`
+	RushMinLock   float64 `json:"rushMinLock"`
+	// Per-format overrides: "2", "3", "4", "6" -> parameters applied on top of
+	// these once the number of players is known (first turn)
+	Profiles map[string]json.RawMessage `json:"profiles,omitempty"`
 }
 
+// defaultConfig is the configuration that won in the lab (profiles included)
+const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 20, "rushMaxPlayers": 0}, "4": {"parkStay": false, "maxBees": 20}, "6": {"parkStay": false, "maxBees": 20}}}`
+
 func Defaults() Params {
-	e := EconomyDefaults()
-	e.Expand = true
-	e.SealedUnseal = true
-	e.UnsealMaxPlayer = 2
-	return Params{EconomyParams: e, SealBees: 1, SealStart: 0, SealStop: 1000, Reserve: 0, Park: true, MaxPlayers: 2}
+	p := Params{EconomyParams: EconomyDefaults(), SealBees: 1, SealStart: 0, SealStop: 1000, Reserve: 0, Park: true, ParkStay: true,
+		RushMaxPlayers: 2, RushStop: 1000, RushKeep: 1}
+	if err := json.Unmarshal([]byte(defaultConfig), &p); err != nil {
+		panic(err)
+	}
+	return p
 }
 
 type Hei struct {
-	P Params
-	F *Forager
+	P         Params
+	F         *Forager
+	walls     int    // walls ordered so far (ordinary sealing)
+	rushWalls int    // walls ordered by parked rushers
+	lockHist  []bool // per turn: was the enemy home ring fully closed
+	profile   bool   // the per-format profile was applied
+}
+
+// applyProfile overrides the parameters with the profile of this format
+func (s *Hei) applyProfile(players int) {
+	s.profile = true
+	raw, ok := s.P.Profiles[strconv.Itoa(players)]
+	if !ok {
+		return
+	}
+	p := s.P
+	if err := bot.DecodeParams(raw, &p); err != nil {
+		return // validated at creation
+	}
+	s.P = p
+	s.F.P = p.EconomyParams
 }
 
 func New(raw json.RawMessage, env bot.Env) (bot.Bot, any, error) {
 	p := Defaults()
 	if err := bot.DecodeParams(raw, &p); err != nil {
 		return nil, nil, err
+	}
+	for k, prof := range p.Profiles {
+		q := p
+		if err := bot.DecodeParams(prof, &q); err != nil {
+			return nil, nil, fmt.Errorf("profile %s: %w", k, err)
+		}
 	}
 	return &Hei{P: p, F: NewWith(p.EconomyParams, env)}, p, nil
 }
@@ -61,21 +120,179 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 	f := s.F
 	w := f.W
 	w.Update(view, player)
+	if !s.profile {
+		s.applyProfile(view.NumPlayers)
+	}
 	p := bot.NewPlanner(w, f.Rng())
 	turn := int(w.Turn)
 
 	f.ExtraBees = 0
-	// Our bees already standing next to an enemy hive block it for good: they stay
+	isBase := map[arena.Coords]bool{}
+	for _, b := range w.EnemyBases {
+		isBase[b] = true
+	}
+	rushing := s.P.RushBees > 0 && turn < s.P.RushStop && (s.P.RushMaxPlayers == 0 || w.NumPlayers <= s.P.RushMaxPlayers)
+	budget := int(w.Resources)
+	// How often the enemy home ring was fully closed lately (adaptive walls)
+	wallsUseful := true
+	if rushing && len(w.EnemyBases) > 0 {
+		target := w.EnemyBases[0]
+		for _, b := range w.EnemyBases[1:] {
+			if b.Distance(w.StartHive) < target.Distance(w.StartHive) {
+				target = b
+			}
+		}
+		closed := true
+		for k := range 6 {
+			c := bot.Neighbour(target, k)
+			if !w.CellAt(c).Walkable() {
+				continue
+			}
+			e := w.EntityAt(c)
+			if e == nil || !(e.Type == arena.WALL || (e.Type == arena.BEE && e.Player == w.Player)) {
+				closed = false
+			}
+		}
+		s.lockHist = append(s.lockHist, closed)
+		if len(s.lockHist) > 40 {
+			s.lockHist = s.lockHist[1:]
+		}
+		if s.P.RushMinLock > 0 && turn >= s.P.RushJudgeTurn {
+			n := 0
+			for _, c := range s.lockHist {
+				if c {
+					n++
+				}
+			}
+			wallsUseful = float64(n)/float64(len(s.lockHist)) >= s.P.RushMinLock
+		}
+	}
+	// Our bees already standing next to an enemy hive block it for good: they
+	// stay (around a home hive while rushing: always, and they wall the ring)
+	parkedOthers := 0
 	for _, h := range Targets(w) {
+		base := rushing && isBase[h]
+		if !base && (!s.P.ParkStay || (s.P.ParkMaxPlayers > 0 && w.NumPlayers > s.P.ParkMaxPlayers)) {
+			continue
+		}
 		for k := range 6 {
 			c := bot.Neighbour(h, k)
-			if e := w.EntityAt(c); e != nil && e.Type == arena.BEE && e.Player == w.Player && !p.Has(c) {
-				p.Stay(c)
-				f.ExtraBees++
+			e := w.EntityAt(c)
+			if e == nil || e.Type != arena.BEE || e.Player != w.Player || p.Has(c) {
+				continue
+			}
+			if !base {
+				if s.P.ParkMax > 0 && parkedOthers >= s.P.ParkMax {
+					continue
+				}
+				parkedOthers++
+			}
+			f.ExtraBees++
+			if base && wallsUseful && budget >= int(w.Rules.WallCost) && (s.P.RushWallBudget == 0 || s.rushWalls < s.P.RushWallBudget) {
+				// Wall a neighbouring free ring cell
+				walled := false
+				for j := range 6 {
+					n := bot.Neighbour(c, j)
+					if n.Distance(h) == 1 && w.CellAt(n).Walkable() && w.EntityAt(n) == nil {
+						p.Act(arena.Order{Type: arena.BUILD_WALL, Coords: c, Direction: bot.Dirs[j]}, 12)
+						budget -= int(w.Rules.WallCost)
+						s.rushWalls++
+						walled = true
+						break
+					}
+				}
+				if walled {
+					continue
+				}
+			}
+			p.Stay(c)
+		}
+	}
+	// Rush: send bees to the free cells around the enemy home hive
+	if rushing && len(w.EnemyBases) > 0 {
+		target := w.EnemyBases[0]
+		for _, b := range w.EnemyBases[1:] {
+			if b.Distance(w.StartHive) < target.Distance(w.StartHive) {
+				target = b
+			}
+		}
+		var open []arena.Coords
+		parked := 0
+		for k := range 6 {
+			c := bot.Neighbour(target, k)
+			if !w.CellAt(c).Walkable() {
+				continue
+			}
+			e := w.EntityAt(c)
+			switch {
+			case e != nil && e.Type == arena.BEE && e.Player == w.Player:
+				parked++
+			case e != nil && e.Type == arena.WALL:
+			default:
+				open = append(open, c)
+			}
+		}
+		want := s.P.RushBees
+		if s.P.RushFillAfter > 0 && len(w.Bees) >= s.P.RushFillAfter {
+			want = parked + len(open)
+		}
+		free := 0
+		for _, bee := range w.Bees {
+			if !p.Has(bee.Coords) {
+				free++
+			}
+		}
+		need := min(want-parked, len(open), free-s.P.RushKeep)
+		if need > 0 {
+			f.ExtraBees += need
+			toRing := w.DistOptimistic(open)
+			bees := slices.Clone(w.Bees)
+			slices.SortStableFunc(bees, func(a, b bot.Unit) int { return toRing.At(a.Coords) - toRing.At(b.Coords) })
+			taken := map[arena.Coords]bool{}
+			for _, bee := range bees {
+				if need == 0 {
+					break
+				}
+				if bee.HasFlower || p.Has(bee.Coords) || toRing.At(bee.Coords) < 0 {
+					continue
+				}
+				// Its own free ring cell, the nearest not taken
+				best, bestD := arena.Coords{}, -1
+				var bestField bot.Distances
+				for _, c := range open {
+					d := w.DistOptimistic([]arena.Coords{c})
+					if dd := d.At(bee.Coords); dd >= 0 && !taken[c] && (bestD < 0 || dd < bestD) {
+						best, bestD, bestField = c, dd, d
+					}
+				}
+				if bestD < 0 {
+					continue
+				}
+				taken[best] = true
+				need--
+				// One step down the optimistic field (it may cross unexplored cells)
+				step, stepD := -1, bestD
+				for _, k := range s.F.Rng().Perm(6) {
+					n := bot.Neighbour(bee.Coords, k)
+					if d := bestField.At(n); d >= 0 && d < stepD && w.EntityAt(n) == nil {
+						step, stepD = k, d
+					}
+				}
+				if step < 0 || !p.MoveNow(bee.Coords, step, bot.PrioMove) {
+					p.Stay(bee.Coords)
+				}
 			}
 		}
 	}
-	if turn >= s.P.SealStart && turn < s.P.SealStop && (s.P.MaxPlayers == 0 || w.NumPlayers <= s.P.MaxPlayers) {
+	seenEnemyHives := 0
+	for _, pl := range w.EnemyHives {
+		if pl >= 0 || w.Radius > 0 {
+			seenEnemyHives++
+		}
+	}
+	tooMany := s.P.SealMaxEnemyHives > 0 && seenEnemyHives > s.P.SealMaxEnemyHives*max(1, w.NumPlayers-1)
+	overBudget := s.P.WallBudget > 0 && s.walls >= s.P.WallBudget
+	if !rushing && turn >= s.P.SealStart && turn < s.P.SealStop && !tooMany && !overBudget && (s.P.MaxPlayers == 0 || w.NumPlayers <= s.P.MaxPlayers) {
 		// Ring cells still open: walkable neighbours of enemy hives without a wall or one of our bees
 		var open []arena.Coords
 		openSet := map[arena.Coords]bool{}
@@ -129,6 +346,7 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 					if openSet[n] && w.EntityAt(n) == nil {
 						if int(w.Resources) >= s.P.Reserve+int(w.Rules.WallCost) {
 							p.Act(arena.Order{Type: arena.BUILD_WALL, Coords: c, Direction: bot.Dirs[k]}, 15)
+							s.walls++
 							built = true
 						} else if s.P.Park {
 							p.Move(c, w.DistTo(n), bot.PrioMove)
