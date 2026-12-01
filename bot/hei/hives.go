@@ -148,6 +148,14 @@ func (b *Forager) chooseSite(toHive bot.Distances, emergency bool) (*arena.Coord
 				nearEnemy = true
 			}
 		}
+		if !nearEnemy && b.P.ExpandSafeRadius > 0 && !emergency {
+			for e := range b.enemySeen {
+				if e.Distance(c) <= b.P.ExpandSafeRadius {
+					nearEnemy = true
+					break
+				}
+			}
+		}
 		if nearEnemy {
 			continue
 		}

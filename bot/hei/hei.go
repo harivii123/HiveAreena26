@@ -50,13 +50,30 @@ type Params struct {
 	// fully closed in less than RushMinLock of the last 40 turns (0: never stop)
 	RushJudgeTurn int     `json:"rushJudgeTurn"`
 	RushMinLock   float64 `json:"rushMinLock"`
+	// Failing lock: from RushFailTurn, if we saw at least RushFailDeliveries enemy
+	// deliveries at the locked home hive in the last 30 turns, stop rush walls
+	// (and with RushFailRelease, send the rushers back to the economy)
+	RushFailTurn       int  `json:"rushFailTurn"`
+	RushFailDeliveries int  `json:"rushFailDeliveries"`
+	RushFailRelease    bool `json:"rushFailRelease"`
+	// ... or escalate: fill the ring with bees (no more walls), up to
+	// RushFillMax rushers in total
+	RushFailFill bool `json:"rushFailFill"`
+	RushFillMax  int  `json:"rushFillMax"`
+	// Defended ring: if an empty enemy bee stays on the same cell of its home
+	// ring for RushDefendStay turns in a row before RushDefendBy, abandon the
+	// rush for the rest of the game (0: never)
+	RushDefendStay int `json:"rushDefendStay"`
+	RushDefendBy   int `json:"rushDefendBy"`
+	// After abandoning the rush: no ordinary sealing, no parking (pure economy)
+	AbortEconomy bool `json:"abortEconomy"`
 	// Per-format overrides: "2", "3", "4", "6" -> parameters applied on top of
 	// these once the number of players is known (first turn)
 	Profiles map[string]json.RawMessage `json:"profiles,omitempty"`
 }
 
 // defaultConfig is the configuration that won in the lab (profiles included)
-const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 12, "expand": false}, "4": {"parkStay": false, "maxBees": 12, "expand": false}, "6": {"parkStay": false, "maxBees": 12, "expand": false}}}`
+const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 12, "expand": true}, "4": {"parkStay": false, "maxBees": 12, "expand": false}, "6": {"parkStay": false, "maxBees": 12, "expand": false}}}`
 
 func Defaults() Params {
 	p := Params{EconomyParams: EconomyDefaults(), SealBees: 1, SealStart: 0, SealStop: 1000, Reserve: 0, Park: true, ParkStay: true,
@@ -73,7 +90,18 @@ type Hei struct {
 	walls     int    // walls ordered so far (ordinary sealing)
 	rushWalls int    // walls ordered by parked rushers
 	lockHist  []bool // per turn: was the enemy home ring fully closed
-	profile   bool   // the per-format profile was applied
+	// Enemy deliveries seen at the locked home hive
+	prevCarriers map[arena.Coords]bool
+	delivHist    []int
+	delivTotal   int
+	delivAfter40 int
+	deliv40to100 int
+	lockFailed   bool
+	failTurn     int
+	emptyStay    map[arena.Coords]int
+	aborted      bool
+	abortTurn    int
+	profile      bool // the per-format profile was applied
 }
 
 // applyProfile overrides the parameters with the profile of this format
@@ -105,7 +133,16 @@ func New(raw json.RawMessage, env bot.Env) (bot.Bot, any, error) {
 	return &Hei{P: p, F: NewWith(p.EconomyParams, env)}, p, nil
 }
 
-func (s *Hei) Summary() map[string]any { return s.F.Summary() }
+func (s *Hei) Summary() map[string]any {
+	out := s.F.Summary()
+	out["enemyDeliveriesSeen"] = s.delivTotal
+	out["enemyDeliveriesAfter40"] = s.delivAfter40
+	out["enemyDeliveries40to100"] = s.deliv40to100
+	out["rushWalls"] = s.rushWalls
+	out["lockFailTurn"] = s.failTurn
+	out["rushAbortTurn"] = s.abortTurn
+	return out
+}
 
 // Targets returns the enemy hives we know the position of, nearest first
 func Targets(w *bot.World) []arena.Coords {
@@ -132,6 +169,36 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 		isBase[b] = true
 	}
 	rushing := s.P.RushBees > 0 && turn < s.P.RushStop && (s.P.RushMaxPlayers == 0 || w.NumPlayers <= s.P.RushMaxPlayers)
+	// A defended home ring (enemy bees parked on it) cannot be locked: give up the rush
+	if rushing && !s.aborted && s.P.RushDefendStay > 0 && turn < s.P.RushDefendBy && len(w.EnemyBases) > 0 {
+		target := w.EnemyBases[0]
+		for _, b := range w.EnemyBases[1:] {
+			if b.Distance(w.StartHive) < target.Distance(w.StartHive) {
+				target = b
+			}
+		}
+		if s.emptyStay == nil {
+			s.emptyStay = map[arena.Coords]int{}
+		}
+		for k := range 6 {
+			c := bot.Neighbour(target, k)
+			e := w.EntityAt(c)
+			if w.Visible(c) && e != nil && e.Type == arena.BEE && e.Player != w.Player && !e.HasFlower {
+				s.emptyStay[c]++
+				if s.emptyStay[c] >= s.P.RushDefendStay {
+					s.aborted, s.abortTurn = true, turn
+				}
+			} else {
+				s.emptyStay[c] = 0
+			}
+		}
+	}
+	if s.aborted {
+		rushing = false
+		if s.P.AbortEconomy {
+			s.P.SealBees, s.P.ParkStay = 0, false
+		}
+	}
 	budget := int(w.Resources)
 	// How often the enemy home ring was fully closed lately (adaptive walls)
 	wallsUseful := true
@@ -153,6 +220,44 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 				closed = false
 			}
 		}
+		// Deliveries: an enemy bee next to its home hive that carried a flower
+		// last turn and is still there without one
+		deliv := 0
+		carriers := map[arena.Coords]bool{}
+		for k := range 6 {
+			c := bot.Neighbour(target, k)
+			e := w.EntityAt(c)
+			if e == nil || e.Type != arena.BEE || e.Player == w.Player {
+				continue
+			}
+			if e.HasFlower {
+				carriers[c] = true
+			} else if s.prevCarriers[c] {
+				deliv++
+			}
+		}
+		s.prevCarriers = carriers
+		s.delivHist = append(s.delivHist, deliv)
+		if len(s.delivHist) > 30 {
+			s.delivHist = s.delivHist[1:]
+		}
+		s.delivTotal += deliv
+		if turn >= 40 {
+			s.delivAfter40 += deliv
+		}
+		if turn >= 40 && turn < 100 {
+			s.deliv40to100 += deliv
+		}
+		recent := 0
+		for _, d := range s.delivHist {
+			recent += d
+		}
+		if !s.lockFailed && s.P.RushFailDeliveries > 0 && turn >= s.P.RushFailTurn && recent >= s.P.RushFailDeliveries {
+			s.lockFailed, s.failTurn = true, turn
+		}
+		if s.lockFailed {
+			wallsUseful = false
+		}
 		s.lockHist = append(s.lockHist, closed)
 		if len(s.lockHist) > 40 {
 			s.lockHist = s.lockHist[1:]
@@ -171,7 +276,10 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 	// stay (around a home hive while rushing: always, and they wall the ring)
 	parkedOthers := 0
 	for _, h := range Targets(w) {
-		base := rushing && isBase[h]
+		if s.aborted && isBase[h] {
+			continue // the rush was abandoned: our bees there go back to work
+		}
+		base := rushing && isBase[h] && !(s.lockFailed && s.P.RushFailRelease)
 		if !base && (!s.P.ParkStay || (s.P.ParkMaxPlayers > 0 && w.NumPlayers > s.P.ParkMaxPlayers)) {
 			continue
 		}
@@ -209,7 +317,7 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 		}
 	}
 	// Rush: send bees to the free cells around the enemy home hive
-	if rushing && len(w.EnemyBases) > 0 {
+	if rushing && len(w.EnemyBases) > 0 && !(s.lockFailed && s.P.RushFailRelease) {
 		target := w.EnemyBases[0]
 		for _, b := range w.EnemyBases[1:] {
 			if b.Distance(w.StartHive) < target.Distance(w.StartHive) {
@@ -235,6 +343,12 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 		want := s.P.RushBees
 		if s.P.RushFillAfter > 0 && len(w.Bees) >= s.P.RushFillAfter {
 			want = parked + len(open)
+		}
+		if s.lockFailed && s.P.RushFailFill {
+			want = parked + len(open)
+			if s.P.RushFillMax > 0 {
+				want = min(want, s.P.RushFillMax)
+			}
 		}
 		free := 0
 		for _, bee := range w.Bees {

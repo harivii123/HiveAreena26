@@ -59,6 +59,11 @@ type EconomyParams struct {
 	// from the nearest enemy hive (-99: off), and never within EnemyHiveAvoid of one
 	Territory      int `json:"territory"`
 	EnemyHiveAvoid int `json:"enemyHiveAvoid"`
+
+	// Safe expansion: skip hive sites with an enemy bee seen within this radius
+	// in the last ExpandSafeMemory turns (0: off)
+	ExpandSafeRadius int `json:"expandSafeRadius"`
+	ExpandSafeMemory int `json:"expandSafeMemory"`
 }
 
 func EconomyDefaults() EconomyParams {
@@ -83,6 +88,7 @@ type Forager struct {
 	site      *arena.Coords // where the next hive is being built
 	siteSince uint
 	contested map[arena.Coords]uint // field -> last turn an enemy bee was seen next to it
+	enemySeen map[arena.Coords]uint // cell -> last turn an enemy bee was seen there
 }
 
 func NewWith(p EconomyParams, env bot.Env) *Forager {
@@ -137,6 +143,21 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	turn := int(w.Turn)
 	remaining := int(w.Rules.MaxTurns) - turn
 	floor := P.FieldFloor
+	if P.ExpandSafeRadius > 0 {
+		if b.enemySeen == nil {
+			b.enemySeen = map[arena.Coords]uint{}
+		}
+		for _, e := range w.Enemies {
+			if e.Type == arena.BEE {
+				b.enemySeen[e.Coords] = w.Turn
+			}
+		}
+		for c, t := range b.enemySeen {
+			if int(w.Turn-t) > P.ExpandSafeMemory {
+				delete(b.enemySeen, c)
+			}
+		}
+	}
 	if P.MovesFirst {
 		p.MovePrio = bot.PrioDeliver + 2
 	}
