@@ -36,7 +36,14 @@ type Planner struct {
 	seq      int
 	// MovePrio is the priority band of resolved moves (default PrioMove)
 	MovePrio int
-	avoid    map[*int16]Distances
+	// StuckCarriers, StuckEmpty: bees asked to move that found no step this turn
+	StuckCarriers, StuckEmpty int
+	// EagerSidestep: an empty bee that finds no step steps aside at once (at most
+	// one step farther from its goal), and the others may then use its cell
+	EagerSidestep bool
+	// EagerCarriers: carriers too, sideways only (no farther from their goal)
+	EagerCarriers bool
+	avoid         map[*int16]Distances
 	// cells blocked for detours: static obstacles and bees
 	beeBlocked []bool
 }
@@ -208,6 +215,30 @@ func (p *Planner) sidestep(m mover) int {
 	return best
 }
 
+// sideStepEager moves a bee to a free cell at most slack steps farther from
+// its goal (the nearest such cell)
+func (p *Planner) sideStepEager(m mover, slack int) int {
+	cur := m.dist.At(m.from)
+	if cur <= 0 {
+		return -1
+	}
+	best, bestDist := -1, 0
+	for _, k := range p.rng.Perm(6) {
+		i := Idx(Neighbour(m.from, k))
+		if !p.free(i) {
+			continue
+		}
+		d := int(m.dist[i])
+		if d < 0 || d > cur+slack {
+			continue
+		}
+		if best < 0 || d < bestDist {
+			best, bestDist = k, d
+		}
+	}
+	return best
+}
+
 func (p *Planner) commit(m mover, k int) planned {
 	to := Idx(Neighbour(m.from, k))
 	p.reserved[to] = true
@@ -307,6 +338,41 @@ func (p *Planner) Orders() []arena.Order {
 		}
 		pending = next
 	}
+	if p.EagerSidestep && len(pending) > 0 {
+		var rest []mover
+		for _, m := range pending {
+			e := p.w.EntityAt(m.from)
+			carrier := e != nil && e.HasFlower
+			if p.w.stuckPrev[m.from] == 0 && (!carrier || p.EagerCarriers) {
+				slack := 1
+				if carrier {
+					slack = 0
+				}
+				if k := p.sideStepEager(m, slack); k >= 0 {
+					moves = append(moves, p.commit(m, k))
+					continue
+				}
+			}
+			rest = append(rest, m)
+		}
+		for pass := 0; pass < 3 && len(rest) > 0 && len(rest) < len(pending); pass++ {
+			var next []mover
+			for _, m := range rest {
+				if k := p.bestStep(m, m.dist); k >= 0 {
+					moves = append(moves, p.commit(m, k))
+				} else if k := p.bestStep(m, p.avoiding(m.dist)); k >= 0 {
+					moves = append(moves, p.commit(m, k))
+				} else {
+					next = append(next, m)
+				}
+			}
+			if len(next) == len(rest) {
+				break
+			}
+			rest = next
+		}
+		pending = rest
+	}
 	for _, m := range pending {
 		if k := p.sidestep(m); k >= 0 {
 			moves = append(moves, p.commit(m, k))
@@ -314,6 +380,11 @@ func (p *Planner) Orders() []arena.Order {
 		}
 		if i := Idx(m.from); i >= 0 {
 			p.reserved[i] = true
+		}
+		if e := p.w.EntityAt(m.from); e != nil && e.HasFlower {
+			p.StuckCarriers++
+		} else {
+			p.StuckEmpty++
 		}
 		p.w.stuck[m.from] = p.w.stuckPrev[m.from] + 1
 	}
