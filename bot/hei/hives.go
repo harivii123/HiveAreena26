@@ -53,6 +53,9 @@ func (b *Forager) planHive(p *bot.Planner, toHive bot.Distances) {
 		if !emergency && P.ExpandSave && len(w.Bees) < P.ExpandAfterBees {
 			return
 		}
+		if !emergency && P.BeesPerHive > 0 && float64(len(w.Bees)) < P.BeesPerHive*float64(len(w.Hives)) {
+			return
+		}
 		site, gain := b.chooseSite(toHive, emergency)
 		if site == nil || (!emergency && gain < P.ExpandMinGain) {
 			return
@@ -179,6 +182,30 @@ func (b *Forager) chooseSite(toHive bot.Distances, emergency bool) (*arena.Coord
 			continue
 		}
 		score := 0.0
+		if R := b.P.SiteCluster; R > 0 && !emergency {
+			for _, f := range fields {
+				d := f.c.Distance(c)
+				if d > R {
+					continue
+				}
+				served := false
+				for _, h := range w.Hives {
+					if h.Distance(f.c) <= R {
+						served = true
+						break
+					}
+				}
+				if !served {
+					score += f.value * float64(R+1-d) / float64(R)
+				}
+			}
+			score -= b.P.SiteWalk * float64(reach.At(c))
+			if best == nil || score > bestScore {
+				cc := c
+				best, bestScore = &cc, score
+			}
+			continue
+		}
 		for _, f := range fields {
 			d := f.c.Distance(c)
 			if emergency {

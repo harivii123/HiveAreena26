@@ -74,7 +74,7 @@ type Params struct {
 }
 
 // defaultConfig is the configuration that won in the lab (profiles included)
-const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 12, "expand": true, "raceDeadFields": 3}, "4": {"parkStay": false, "maxBees": 12, "expand": false, "raceDeadFields": 3}, "6": {"parkStay": false, "maxBees": 12, "expand": false, "raceDeadFields": 3}}}`
+const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 24, "expand": true, "raceDeadFields": 3, "maxHives": 5, "siteCluster": 3, "siteWalk": 1.0, "expandMinGain": 25, "expandStart": 45, "expandStop": 200, "expandReserve": 0, "expandSave": true, "expandAfterBees": 5, "beesPerHive": 5, "minBees": 6, "beesPerField": 1.2, "spawnStopTurn": 160}, "4": {"parkStay": false, "maxBees": 24, "expand": true, "raceDeadFields": 3, "maxHives": 5, "siteCluster": 3, "siteWalk": 1.0, "expandMinGain": 25, "expandStart": 45, "expandStop": 200, "expandReserve": 0, "expandSave": true, "expandAfterBees": 5, "beesPerHive": 5, "minBees": 6, "beesPerField": 1.2, "spawnStopTurn": 160}, "6": {"parkStay": false, "maxBees": 12, "expand": false, "raceDeadFields": 3}}}`
 
 func Defaults() Params {
 	p := Params{EconomyParams: EconomyDefaults(), SealBees: 1, SealStart: 0, SealStop: 1000, Reserve: 0, Park: true, ParkStay: true,

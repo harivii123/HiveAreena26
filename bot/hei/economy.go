@@ -77,6 +77,15 @@ type EconomyParams struct {
 	// only on fields an enemy bee came near in the last RaceContested turns
 	// (the other fields keep the floor)
 	RaceContested int `json:"raceContested"`
+	// Balanced growth: start saving for the next expansion hive only once we
+	// have at least BeesPerHive bees per hive (0: off)
+	BeesPerHive float64 `json:"beesPerHive"`
+	// Cluster sites: score a hive site by the flowers on fields within
+	// SiteCluster of it (nearer ones count more; fields already within
+	// SiteCluster of one of our hives do not count), minus SiteWalk per step
+	// the builder walks (0: trip-savings scoring)
+	SiteCluster int     `json:"siteCluster"`
+	SiteWalk    float64 `json:"siteWalk"`
 }
 
 func EconomyDefaults() EconomyParams {
@@ -634,7 +643,7 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 		}
 		prefer := w.DistToAny(goals)
 		budget := int(w.Resources)
-		if turn >= P.ReserveFrom {
+		if turn >= P.ReserveFrom && (!P.Expand || (turn < P.ExpandStop && len(w.Hives) < P.MaxHives)) {
 			budget -= P.HiveReserve
 		}
 		if b.site != nil {
