@@ -156,6 +156,16 @@ func (b *Forager) chooseSite(toHive bot.Distances, emergency bool) (*arena.Coord
 				}
 			}
 		}
+		if !nearEnemy && b.P.ExpandSide > -99 && !emergency {
+			dOur, dEnemy := 1<<20, 1<<20
+			for _, h := range w.Hives {
+				dOur = min(dOur, h.Distance(c))
+			}
+			for h := range w.EnemyHives {
+				dEnemy = min(dEnemy, h.Distance(c))
+			}
+			nearEnemy = dOur > dEnemy+b.P.ExpandSide
+		}
 		if nearEnemy {
 			continue
 		}

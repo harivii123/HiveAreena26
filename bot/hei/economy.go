@@ -64,6 +64,19 @@ type EconomyParams struct {
 	// in the last ExpandSafeMemory turns (0: off)
 	ExpandSafeRadius int `json:"expandSafeRadius"`
 	ExpandSafeMemory int `json:"expandSafeMemory"`
+	// Own-side expansion: a hive site must be at most this much farther from
+	// our nearest hive than from the nearest enemy hive (-99: off)
+	ExpandSide int `json:"expandSide"`
+
+	// Race mode: once we have seen RaceDeadFields fields emptied by rivals (we
+	// never empty one before StripTurn), take every flower (no floor) and
+	// allow RaceMaxBees bees (0: unchanged). 0: off
+	RaceDeadFields int `json:"raceDeadFields"`
+	RaceMaxBees    int `json:"raceMaxBees"`
+	// Race mode only on contested fields: when > 0, racing takes every flower
+	// only on fields an enemy bee came near in the last RaceContested turns
+	// (the other fields keep the floor)
+	RaceContested int `json:"raceContested"`
 }
 
 func EconomyDefaults() EconomyParams {
@@ -73,7 +86,7 @@ func EconomyDefaults() EconomyParams {
 		Unseal: true, ReserveEnd: 2,
 		Expand: false, MaxHives: 3, ExpandStart: 50, ExpandStop: 600, ExpandReserve: 6, ExpandMinGain: 30,
 		Emergency: true, HiveReserve: 0, ReserveFrom: 0,
-		Territory: -99, EnemyHiveAvoid: 0,
+		Territory: -99, EnemyHiveAvoid: 0, ExpandSide: -99,
 	}
 }
 
@@ -89,6 +102,7 @@ type Forager struct {
 	siteSince uint
 	contested map[arena.Coords]uint // field -> last turn an enemy bee was seen next to it
 	enemySeen map[arena.Coords]uint // cell -> last turn an enemy bee was seen there
+	racing    bool
 }
 
 func NewWith(p EconomyParams, env bot.Env) *Forager {
@@ -143,6 +157,27 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	turn := int(w.Turn)
 	remaining := int(w.Rules.MaxTurns) - turn
 	floor := P.FieldFloor
+	if P.RaceDeadFields > 0 && !b.racing && turn < P.StripTurn {
+		dead := 0
+		for _, f := range w.Fields {
+			if !f.Inferred && f.Resources == 0 {
+				dead++
+			}
+		}
+		if dead >= P.RaceDeadFields {
+			b.racing = true
+			b.stats["raceTurn"] = float64(turn)
+			b.log.Event(w.Turn, "race", map[string]any{"deadFields": dead})
+		}
+	}
+	if b.racing {
+		if P.RaceContested <= 0 {
+			floor = 0
+		}
+		if P.RaceMaxBees > 0 {
+			P.MaxBees = P.RaceMaxBees
+		}
+	}
 	if P.ExpandSafeRadius > 0 {
 		if b.enemySeen == nil {
 			b.enemySeen = map[arena.Coords]uint{}
@@ -233,7 +268,7 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	}
 
 	// Fields enemy bees come near: they will strip them, take everything
-	if P.ContestedMemory > 0 {
+	if P.ContestedMemory > 0 || P.RaceContested > 0 {
 		for _, e := range w.Enemies {
 			if e.Type != arena.BEE {
 				continue
@@ -250,6 +285,9 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	}
 	floorOf := func(c arena.Coords) int {
 		if t, ok := b.contested[c]; ok && P.ContestedMemory > 0 && int(w.Turn-t) <= P.ContestedMemory {
+			return 0
+		}
+		if t, ok := b.contested[c]; ok && b.racing && P.RaceContested > 0 && int(w.Turn-t) <= P.RaceContested {
 			return 0
 		}
 		return floor

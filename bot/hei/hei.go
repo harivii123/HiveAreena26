@@ -43,7 +43,8 @@ type Params struct {
 	RushMaxPlayers int `json:"rushMaxPlayers"`
 	RushFillAfter  int `json:"rushFillAfter"`
 	RushStop       int `json:"rushStop"`
-	RushKeep       int `json:"rushKeep"` // bees that never rush (the economy)
+	RushKeep       int `json:"rushKeep"`    // bees that never rush (the economy)
+	RushTargets    int `json:"rushTargets"` // nearest enemy home hives rushed (default 1)
 	// Walls built by parked rushers: at most this many (0: no limit)
 	RushWallBudget int `json:"rushWallBudget"`
 	// Adaptive walls: from RushJudgeTurn, stop walling if the enemy home ring was
@@ -73,7 +74,7 @@ type Params struct {
 }
 
 // defaultConfig is the configuration that won in the lab (profiles included)
-const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 12, "expand": true}, "4": {"parkStay": false, "maxBees": 12, "expand": false}, "6": {"parkStay": false, "maxBees": 12, "expand": false}}}`
+const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 12, "expand": true, "raceDeadFields": 3}, "4": {"parkStay": false, "maxBees": 12, "expand": false, "raceDeadFields": 3}, "6": {"parkStay": false, "maxBees": 12, "expand": false, "raceDeadFields": 3}}}`
 
 func Defaults() Params {
 	p := Params{EconomyParams: EconomyDefaults(), SealBees: 1, SealStart: 0, SealStop: 1000, Reserve: 0, Park: true, ParkStay: true,
@@ -317,7 +318,7 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 		}
 	}
 	// Rush: send bees to the free cells around the enemy home hive
-	if rushing && len(w.EnemyBases) > 0 && !(s.lockFailed && s.P.RushFailRelease) {
+	if rushing && s.P.RushTargets <= 1 && len(w.EnemyBases) > 0 && !(s.lockFailed && s.P.RushFailRelease) {
 		target := w.EnemyBases[0]
 		for _, b := range w.EnemyBases[1:] {
 			if b.Distance(w.StartHive) < target.Distance(w.StartHive) {
@@ -394,6 +395,117 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 				}
 				if step < 0 || !p.MoveNow(bee.Coords, step, bot.PrioMove) {
 					p.Stay(bee.Coords)
+				}
+			}
+		}
+	}
+	// Rush: send bees to the free cells around the nearest enemy home hives
+	// (RushTargets of them, RushBees bees each), handed out round-robin
+	if rushing && s.P.RushTargets > 1 && len(w.EnemyBases) > 0 && !(s.lockFailed && s.P.RushFailRelease) {
+		targets := slices.Clone(w.EnemyBases)
+		slices.SortStableFunc(targets, func(a, b arena.Coords) int {
+			return a.Distance(w.StartHive) - b.Distance(w.StartHive)
+		})
+		targets = targets[:min(max(1, s.P.RushTargets), len(targets))]
+		type tinfo struct {
+			open []arena.Coords
+			need int
+		}
+		var infos []tinfo
+		total := 0
+		for ti, target := range targets {
+			var open []arena.Coords
+			parked := 0
+			for k := range 6 {
+				c := bot.Neighbour(target, k)
+				if !w.CellAt(c).Walkable() {
+					continue
+				}
+				e := w.EntityAt(c)
+				switch {
+				case e != nil && e.Type == arena.BEE && e.Player == w.Player:
+					parked++
+				case e != nil && e.Type == arena.WALL:
+				default:
+					open = append(open, c)
+				}
+			}
+			want := s.P.RushBees
+			if s.P.RushFillAfter > 0 && len(w.Bees) >= s.P.RushFillAfter {
+				want = parked + len(open)
+			}
+			if ti == 0 && s.lockFailed && s.P.RushFailFill {
+				want = parked + len(open)
+				if s.P.RushFillMax > 0 {
+					want = min(want, s.P.RushFillMax)
+				}
+			}
+			need := max(0, min(want-parked, len(open)))
+			infos = append(infos, tinfo{open, need})
+			total += need
+		}
+		free := 0
+		for _, bee := range w.Bees {
+			if !p.Has(bee.Coords) {
+				free++ // carriers count as the economy kept at home
+			}
+		}
+		left := free - s.P.RushKeep
+		if total > 0 && left > 0 {
+			f.ExtraBees += min(total, left)
+			fields := map[arena.Coords]bot.Distances{}
+			field := func(c arena.Coords) bot.Distances {
+				if d, ok := fields[c]; ok {
+					return d
+				}
+				d := w.DistOptimistic([]arena.Coords{c})
+				fields[c] = d
+				return d
+			}
+			taken := map[arena.Coords]bool{}
+			for progress := true; progress && left > 0; {
+				progress = false
+				for i := range infos {
+					if infos[i].need <= 0 || left <= 0 {
+						continue
+					}
+					// The nearest free bee to one of this target's free cells
+					var bestBee, bestCell arena.Coords
+					bestD := -1
+					for _, c := range infos[i].open {
+						if taken[c] {
+							continue
+						}
+						d := field(c)
+						for _, bee := range w.Bees {
+							if bee.HasFlower || p.Has(bee.Coords) {
+								continue
+							}
+							if dd := d.At(bee.Coords); dd >= 0 && (bestD < 0 || dd < bestD) {
+								bestBee, bestCell, bestD = bee.Coords, c, dd
+							}
+						}
+					}
+					if bestD < 0 {
+						infos[i].need = 0
+						continue
+					}
+					taken[bestCell] = true
+					infos[i].need--
+					left--
+					progress = true
+					// One step down the optimistic field (it may cross unexplored cells)
+					d := field(bestCell)
+					step, stepD := -1, bestD
+					for _, k := range s.F.Rng().Perm(6) {
+						n := bot.Neighbour(bestBee, k)
+						if dd := d.At(n); dd >= 0 && dd < stepD && w.EntityAt(n) == nil {
+							step, stepD = k, dd
+						}
+					}
+					if step < 0 || !p.MoveNow(bestBee, step, bot.PrioMove) {
+						p.Stay(bestBee)
+					}
 				}
 			}
 		}
