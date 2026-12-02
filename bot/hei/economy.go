@@ -18,14 +18,17 @@ type EconomyParams struct {
 	MinBees       int     `json:"minBees"`       // spawn up to this many whatever the fields
 	MaxBees       int     `json:"maxBees"`       // never more
 	BeesPerField  float64 `json:"beesPerField"`  // target bees per useful field
-	MaxFieldDist  int     `json:"maxFieldDist"`  // ignore fields farther than this from our hives
-	MaxPerField   int     `json:"maxPerField"`   // bees heading to the same field
-	ReturnWeight  float64 `json:"returnWeight"`  // cost = dist(bee, field) + w * dist(field, hive)
-	FullBonus     float64 `json:"fullBonus"`     // cost bonus for untouched fields (they do not regrow)
-	Explore       bool    `json:"explore"`       // idle bees explore unknown cells
-	Retaliate     bool    `json:"retaliate"`     // empty bees attack adjacent enemy carriers
-	Unseal        bool    `json:"unseal"`        // attack walls next to our hives
-	ReserveEnd    int     `json:"reserveEnd"`    // turns kept to come back before the end
+	// No spawn while the flowers estimated on the fields we forage are fewer than
+	// this many per bee (counting the new one) (0: no limit)
+	SpawnMinShare float64 `json:"spawnMinShare"`
+	MaxFieldDist  int     `json:"maxFieldDist"` // ignore fields farther than this from our hives
+	MaxPerField   int     `json:"maxPerField"`  // bees heading to the same field
+	ReturnWeight  float64 `json:"returnWeight"` // cost = dist(bee, field) + w * dist(field, hive)
+	FullBonus     float64 `json:"fullBonus"`    // cost bonus for untouched fields (they do not regrow)
+	Explore       bool    `json:"explore"`      // idle bees explore unknown cells
+	Retaliate     bool    `json:"retaliate"`    // empty bees attack adjacent enemy carriers
+	Unseal        bool    `json:"unseal"`       // attack walls next to our hives
+	ReserveEnd    int     `json:"reserveEnd"`   // turns kept to come back before the end
 
 	// Extra hives (hives.go)
 	Expand        bool    `json:"expand"`        // build hives near distant fields
@@ -634,6 +637,15 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	}
 	target := int(math.Round(P.BeesPerField * float64(useful)))
 	target = max(P.MinBees, min(P.MaxBees, target)) + b.ExtraBees
+	if P.SpawnMinShare > 0 && len(w.Bees) >= P.MinBees {
+		supply := 0
+		for _, fs := range fieldOrder {
+			supply += fs.est
+		}
+		if float64(supply) < P.SpawnMinShare*float64(len(w.Bees)+1) {
+			target = 0
+		}
+	}
 	if turn < P.SpawnStopTurn && len(w.Bees) < target && len(w.Hives) > 0 {
 		var goals []arena.Coords
 		for _, fs := range fieldOrder {

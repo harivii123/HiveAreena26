@@ -68,13 +68,29 @@ type Params struct {
 	RushDefendBy   int `json:"rushDefendBy"`
 	// After abandoning the rush: no ordinary sealing, no parking (pure economy)
 	AbortEconomy bool `json:"abortEconomy"`
+	// Broken walls: abandon the rush once the enemy destroyed this many of our
+	// walls on its home ring before turn RushBrokenBy (0: never; 0 turn: any time).
+	// On abandoning, the profile "<players>a" (if any) is applied on top.
+	RushBrokenAbort int `json:"rushBrokenAbort"`
+	RushBrokenBy    int `json:"rushBrokenBy"`
+	// ... and only within this many turns after our first wall on that ring (0: no limit)
+	RushBrokenWindow int `json:"rushBrokenWindow"`
+	// ... and never if an enemy wall stood on our home ring before this turn
+	// (a rival rush locking us too: keep our lock) (0: no condition)
+	RushRivalTurn int `json:"rushRivalTurn"`
+	RushRivalStay int `json:"rushRivalStay"`
+	// Escaped lock: once we see an enemy hive that is not a base before turn
+	// RushExpandBy, abandon the rush (profile "<players>a"), or with
+	// RushExpandKeep keep the rushers where they are and apply profile "<players>e"
+	RushExpandBy   int  `json:"rushExpandBy"`
+	RushExpandKeep bool `json:"rushExpandKeep"`
 	// Per-format overrides: "2", "3", "4", "6" -> parameters applied on top of
 	// these once the number of players is known (first turn)
 	Profiles map[string]json.RawMessage `json:"profiles,omitempty"`
 }
 
 // defaultConfig is the configuration that won in the lab (profiles included)
-const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 24, "expand": true, "raceDeadFields": 3, "maxHives": 5, "siteCluster": 3, "siteWalk": 1.0, "expandMinGain": 25, "expandStart": 45, "expandStop": 200, "expandReserve": 0, "expandSave": true, "expandAfterBees": 5, "beesPerHive": 5, "minBees": 6, "beesPerField": 1.2, "spawnStopTurn": 160}, "4": {"parkStay": false, "maxBees": 24, "expand": true, "raceDeadFields": 3, "maxHives": 5, "siteCluster": 3, "siteWalk": 1.0, "expandMinGain": 25, "expandStart": 45, "expandStop": 200, "expandReserve": 0, "expandSave": true, "expandAfterBees": 5, "beesPerHive": 5, "minBees": 6, "beesPerField": 1.2, "spawnStopTurn": 160}, "6": {"parkStay": false, "maxBees": 12, "expand": false, "raceDeadFields": 3}}}`
+const defaultConfig = `{"expand": true, "maxPlayers": 2, "sealedUnseal": true, "unsealMaxPlayers": 2, "evade": true, "safeCarry": true, "escort": true, "huntRadius": 3, "wallBudget": 25, "parkMax": 4, "rushBees": 3, "profiles": {"3": {"parkStay": false, "maxBees": 24, "expand": true, "raceDeadFields": 3, "maxHives": 5, "siteCluster": 3, "siteWalk": 1.0, "expandMinGain": 25, "expandStart": 45, "expandStop": 200, "expandReserve": 0, "expandSave": true, "expandAfterBees": 5, "beesPerHive": 5, "minBees": 6, "beesPerField": 1.2, "spawnStopTurn": 160}, "4": {"parkStay": false, "maxBees": 24, "expand": true, "raceDeadFields": 3, "maxHives": 5, "siteCluster": 3, "siteWalk": 1.0, "expandMinGain": 25, "expandStart": 45, "expandStop": 200, "expandReserve": 0, "expandSave": true, "expandAfterBees": 5, "beesPerHive": 5, "minBees": 6, "beesPerField": 1.2, "spawnStopTurn": 160}, "6": {"parkStay": false, "maxBees": 12, "expand": false, "raceDeadFields": 3}, "2a": {"maxBees": 24, "raceDeadFields": 3, "maxHives": 5, "siteCluster": 3, "siteWalk": 1.0, "expandMinGain": 25, "expandStart": 45, "expandStop": 300, "expandReserve": 0, "expandSave": true, "expandAfterBees": 5, "beesPerHive": 5, "minBees": 6, "beesPerField": 1.2, "spawnStopTurn": 250, "expand": true, "sealBees": 0, "parkStay": false, "spawnMinShare": 12}}, "rushBrokenAbort": 4, "rushBrokenBy": 100, "rushBrokenWindow": 25}`
 
 func Defaults() Params {
 	p := Params{EconomyParams: EconomyDefaults(), SealBees: 1, SealStart: 0, SealStop: 1000, Reserve: 0, Park: true, ParkStay: true,
@@ -92,23 +108,34 @@ type Hei struct {
 	rushWalls int    // walls ordered by parked rushers
 	lockHist  []bool // per turn: was the enemy home ring fully closed
 	// Enemy deliveries seen at the locked home hive
-	prevCarriers map[arena.Coords]bool
-	delivHist    []int
-	delivTotal   int
-	delivAfter40 int
-	deliv40to100 int
-	lockFailed   bool
-	failTurn     int
-	emptyStay    map[arena.Coords]int
-	aborted      bool
-	abortTurn    int
-	profile      bool // the per-format profile was applied
+	prevCarriers  map[arena.Coords]bool
+	delivHist     []int
+	delivTotal    int
+	delivAfter40  int
+	deliv40to100  int
+	lockFailed    bool
+	failTurn      int
+	emptyStay     map[arena.Coords]int
+	aborted       bool
+	abortTurn     int
+	ringWalls     map[arena.Coords]bool // our walls seen on the enemy home ring last turn
+	brokenWalls   int
+	firstRingWall int  // turn we first saw one of our walls on the enemy home ring (0: not yet)
+	rivalRush     bool // an enemy wall stood on our home ring before RushRivalTurn
+	rivalStay     map[arena.Coords]int
+	escaped       int  // turn we saw an enemy hive that is not a base (0: not yet)
+	profile       bool // the per-format profile was applied
 }
 
 // applyProfile overrides the parameters with the profile of this format
 func (s *Hei) applyProfile(players int) {
 	s.profile = true
-	raw, ok := s.P.Profiles[strconv.Itoa(players)]
+	s.applyNamed(strconv.Itoa(players))
+}
+
+// applyNamed overrides the parameters with the named profile, if any
+func (s *Hei) applyNamed(name string) {
+	raw, ok := s.P.Profiles[name]
 	if !ok {
 		return
 	}
@@ -142,6 +169,8 @@ func (s *Hei) Summary() map[string]any {
 	out["rushWalls"] = s.rushWalls
 	out["lockFailTurn"] = s.failTurn
 	out["rushAbortTurn"] = s.abortTurn
+	out["rushBrokenWalls"] = s.brokenWalls
+	out["rushEscapedTurn"] = s.escaped
 	return out
 }
 
@@ -191,6 +220,77 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 				}
 			} else {
 				s.emptyStay[c] = 0
+			}
+		}
+	}
+	// A rival rush: an enemy wall on our home ring early in the game
+	// (or an enemy bee parked there for RushRivalStay turns in a row)
+	if !s.rivalRush && turn < s.P.RushRivalTurn {
+		if s.rivalStay == nil {
+			s.rivalStay = map[arena.Coords]int{}
+		}
+		for k := range 6 {
+			c := bot.Neighbour(w.StartHive, k)
+			e := w.EntityAt(c)
+			switch {
+			case e != nil && e.Player != w.Player && e.Type == arena.WALL:
+				s.rivalRush = true
+			case e != nil && e.Player != w.Player && e.Type == arena.BEE:
+				s.rivalStay[c]++
+				if s.P.RushRivalStay > 0 && s.rivalStay[c] >= s.P.RushRivalStay {
+					s.rivalRush = true
+				}
+			default:
+				s.rivalStay[c] = 0
+			}
+		}
+	}
+	// Broken walls: the enemy destroys our walls on its home ring
+	if rushing && !s.aborted && s.P.RushBrokenAbort > 0 && (s.P.RushBrokenBy == 0 || turn < s.P.RushBrokenBy) &&
+		(s.P.RushBrokenWindow == 0 || s.firstRingWall == 0 || turn <= s.firstRingWall+s.P.RushBrokenWindow) && len(w.EnemyBases) > 0 {
+		target := w.EnemyBases[0]
+		for _, b := range w.EnemyBases[1:] {
+			if b.Distance(w.StartHive) < target.Distance(w.StartHive) {
+				target = b
+			}
+		}
+		now := map[arena.Coords]bool{}
+		for k := range 6 {
+			c := bot.Neighbour(target, k)
+			if !w.Visible(c) {
+				if s.ringWalls[c] {
+					now[c] = true // unseen: keep it
+				}
+				continue
+			}
+			e := w.EntityAt(c)
+			if e != nil && e.Type == arena.WALL && e.Player == w.Player {
+				now[c] = true
+				if s.firstRingWall == 0 {
+					s.firstRingWall = turn
+				}
+			} else if s.ringWalls[c] {
+				s.brokenWalls++
+			}
+		}
+		s.ringWalls = now
+		if s.brokenWalls >= s.P.RushBrokenAbort && !s.rivalRush {
+			s.aborted, s.abortTurn = true, turn
+			s.applyNamed(strconv.Itoa(w.NumPlayers) + "a")
+		}
+	}
+	// Escaped lock: the enemy built a hive away from its base
+	if rushing && !s.aborted && s.escaped == 0 && turn < s.P.RushExpandBy {
+		for _, c := range bot.SortedCoords(w.EnemyHives) {
+			if w.EnemyHives[c] >= 0 && !isBase[c] {
+				s.escaped = turn
+				if s.P.RushExpandKeep {
+					s.applyNamed(strconv.Itoa(w.NumPlayers) + "e")
+				} else {
+					s.aborted, s.abortTurn = true, turn
+					s.applyNamed(strconv.Itoa(w.NumPlayers) + "a")
+				}
+				break
 			}
 		}
 	}

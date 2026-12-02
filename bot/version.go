@@ -5,7 +5,7 @@ import "encoding/json"
 // The bot the ladder agent plays by default: updated when a new winner is
 // promoted from the lab (see CLAUDE.md).
 const (
-	Version         = "0.7"
+	Version         = "0.8"
 	DefaultStrategy = "hei"
 )
 
