@@ -21,14 +21,23 @@ type EconomyParams struct {
 	// No spawn while the flowers estimated on the fields we forage are fewer than
 	// this many per bee (counting the new one) (0: no limit)
 	SpawnMinShare float64 `json:"spawnMinShare"`
-	MaxFieldDist  int     `json:"maxFieldDist"` // ignore fields farther than this from our hives
-	MaxPerField   int     `json:"maxPerField"`  // bees heading to the same field
-	ReturnWeight  float64 `json:"returnWeight"` // cost = dist(bee, field) + w * dist(field, hive)
-	FullBonus     float64 `json:"fullBonus"`    // cost bonus for untouched fields (they do not regrow)
-	Explore       bool    `json:"explore"`      // idle bees explore unknown cells
-	Retaliate     bool    `json:"retaliate"`    // empty bees attack adjacent enemy carriers
-	Unseal        bool    `json:"unseal"`       // attack walls next to our hives
-	ReserveEnd    int     `json:"reserveEnd"`   // turns kept to come back before the end
+	// Farms: fields within FarmRadius of one of our hives keep a floor of 1 (race
+	// mode included, until StripTurn); from FarmFrom, idle bees stand on the
+	// living farm fields (one bee each) so that nobody else can pick them
+	FarmRadius int  `json:"farmRadius"`
+	FarmGuard  bool `json:"farmGuard"`
+	FarmFrom   int  `json:"farmFrom"`
+	// Farm keepers: from FarmFrom, up to FarmKeepers bees stand for good on living
+	// fields next to our hives: they pick down to the floor and deliver in place
+	FarmKeepers  int     `json:"farmKeepers"`
+	MaxFieldDist int     `json:"maxFieldDist"` // ignore fields farther than this from our hives
+	MaxPerField  int     `json:"maxPerField"`  // bees heading to the same field
+	ReturnWeight float64 `json:"returnWeight"` // cost = dist(bee, field) + w * dist(field, hive)
+	FullBonus    float64 `json:"fullBonus"`    // cost bonus for untouched fields (they do not regrow)
+	Explore      bool    `json:"explore"`      // idle bees explore unknown cells
+	Retaliate    bool    `json:"retaliate"`    // empty bees attack adjacent enemy carriers
+	Unseal       bool    `json:"unseal"`       // attack walls next to our hives
+	ReserveEnd   int     `json:"reserveEnd"`   // turns kept to come back before the end
 
 	// Extra hives (hives.go)
 	Expand        bool    `json:"expand"`        // build hives near distant fields
@@ -56,7 +65,16 @@ type EconomyParams struct {
 	Escort     bool `json:"escort"`     // empty bees stun enemies threatening our carriers
 	HuntRadius int  `json:"huntRadius"` // idle bees chase enemy carriers this close (0: off)
 	Evade      bool `json:"evade"`      // a carrier next to an enemy bee moves first (attacks aim at cells)
-	MovesFirst bool `json:"movesFirst"` // all moves before attacks and pickups (dodges stuns)
+	// CarryDetour N > 0: a carrier takes the safe way home only when it is at most
+	// N steps longer than the direct one (else, or with no safe way, the direct one)
+	CarryDetour int `json:"carryDetour"`
+	// ClearRing N > 0: idle bees next to our hives move to cells N steps from
+	// them (no field with flowers) instead of waiting there
+	ClearRing int `json:"clearRing"`
+	// EagerSidestep: empty bees with no step step aside at once (planner option)
+	EagerSidestep bool `json:"eagerSidestep"`
+	EagerCarriers bool `json:"eagerCarriers"` // ... and carriers, sideways only
+	MovesFirst    bool `json:"movesFirst"`    // all moves before attacks and pickups (dodges stuns)
 
 	// Territory: harvest only fields at most this much farther from our hives than
 	// from the nearest enemy hive (-99: off), and never within EnemyHiveAvoid of one
@@ -115,6 +133,7 @@ type Forager struct {
 	contested map[arena.Coords]uint // field -> last turn an enemy bee was seen next to it
 	enemySeen map[arena.Coords]uint // cell -> last turn an enemy bee was seen there
 	racing    bool
+	keptFarms map[arena.Coords]bool // fields our farm keepers hold
 }
 
 func NewWith(p EconomyParams, env bot.Env) *Forager {
@@ -166,6 +185,8 @@ func (b *Forager) Think(view *arena.GameState, player int) []arena.Order {
 func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	w := b.W
 	P := b.P
+	p.EagerSidestep = P.EagerSidestep
+	p.EagerCarriers = P.EagerCarriers
 	turn := int(w.Turn)
 	remaining := int(w.Rules.MaxTurns) - turn
 	floor := P.FieldFloor
@@ -295,7 +316,24 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 			}
 		}
 	}
+	isFarm := func(c arena.Coords) bool {
+		if P.FarmRadius <= 0 || turn >= P.StripTurn {
+			return false
+		}
+		for _, h := range w.Hives {
+			if h.Distance(c) <= P.FarmRadius {
+				return true
+			}
+		}
+		return false
+	}
 	floorOf := func(c arena.Coords) int {
+		if b.keptFarms[c] && turn < P.StripTurn {
+			return max(floor, 1)
+		}
+		if isFarm(c) {
+			return max(floor, 1)
+		}
 		if t, ok := b.contested[c]; ok && P.ContestedMemory > 0 && int(w.Turn-t) <= P.ContestedMemory {
 			return 0
 		}
@@ -358,6 +396,74 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	}
 
 	b.planHive(p, toHive)
+
+	// Farm keepers: hold living fields next to our hives
+	if P.FarmKeepers > 0 && turn >= P.FarmFrom && turn < P.StripTurn {
+		if b.keptFarms == nil {
+			b.keptFarms = map[arena.Coords]bool{}
+		}
+		for c := range b.keptFarms {
+			if fs := fields[c]; fs == nil || (fs.est == 0 && w.Visible(c)) {
+				delete(b.keptFarms, c) // dead: nothing more to keep
+			}
+		}
+		if len(b.keptFarms) < P.FarmKeepers {
+			var cands []*fieldState
+			for _, fs := range fieldOrder {
+				if fs.est > 0 && !b.keptFarms[fs.f.Coords] && w.AdjacentToOwnHive(fs.f.Coords) {
+					cands = append(cands, fs)
+				}
+			}
+			slices.SortStableFunc(cands, func(x, y *fieldState) int { return y.est - x.est })
+			for _, fs := range cands {
+				if len(b.keptFarms) >= P.FarmKeepers {
+					break
+				}
+				b.keptFarms[fs.f.Coords] = true
+			}
+		}
+		used := map[arena.Coords]bool{}
+		for _, c := range bot.SortedCoords(b.keptFarms) {
+			e := w.EntityAt(c)
+			if e != nil && e.Type == arena.BEE && e.Player == w.Player && !p.Has(c) {
+				used[c] = true
+				fs := fields[c]
+				switch {
+				case e.HasFlower && w.AdjacentToOwnHive(c):
+					p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioDeliver)
+					b.stats["deliver"]++
+				case !e.HasFlower && fs != nil && fs.est > max(floor, 1) && remaining > P.ReserveEnd:
+					p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioForage)
+					fs.avail--
+					b.stats["pickup"]++
+				default:
+					p.Stay(c)
+					b.stats["farm"]++
+				}
+			}
+		}
+		// Send the nearest empty bee to each unheld farm
+		for _, c := range bot.SortedCoords(b.keptFarms) {
+			if used[c] || w.EntityAt(c) != nil {
+				continue
+			}
+			d := w.DistTo(c)
+			best, bestD := arena.Coords{}, -1
+			for _, bee := range w.Bees {
+				if bee.HasFlower || p.Has(bee.Coords) || used[bee.Coords] {
+					continue
+				}
+				if dd := d.At(bee.Coords); dd > 0 && (bestD < 0 || dd < bestD) {
+					best, bestD = bee.Coords, dd
+				}
+			}
+			if bestD > 0 {
+				used[best] = true
+				p.MoveTo(best, c, bot.PrioMove)
+				b.stats["farmGo"]++
+			}
+		}
+	}
 
 	var idle []bot.Unit
 	busy := 0
@@ -489,7 +595,22 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 			p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioDeliver)
 			b.stats["deliver"]++
 		case bee.HasFlower:
-			p.Move(c, carryField, bot.PrioMove)
+			cf := carryField
+			if P.CarryDetour > 0 && P.SafeCarry {
+				ds := carryField.At(c)
+				if ds < 0 { // own cell in danger: one more than its best neighbour
+					for k := range 6 {
+						if d := carryField.At(bot.Neighbour(c, k)); d >= 0 && (ds < 0 || d+1 < ds) {
+							ds = d + 1
+						}
+					}
+				}
+				if dd := toHive.At(c); ds < 0 || (dd >= 0 && ds > dd+P.CarryDetour) {
+					cf = toHive
+					b.stats["carryDirect"]++
+				}
+			}
+			p.Move(c, cf, bot.PrioMove)
 		default:
 			if fs := fields[c]; fs != nil && fs.est > floorOf(c) && remaining > toHive.At(c)+P.ReserveEnd {
 				p.Act(arena.Order{Type: arena.FORAGE, Coords: c}, bot.PrioForage)
@@ -577,7 +698,7 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 			waitTargets = append(waitTargets, fs.f.Coords)
 		}
 	}
-	var toWait bot.Distances
+	var toWait, toOff bot.Distances
 	var huntTargets []arena.Coords
 	if P.HuntRadius > 0 {
 		for _, e := range w.Enemies {
@@ -590,6 +711,8 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	if len(huntTargets) > 0 {
 		toHunt = w.DistToAny(huntTargets)
 	}
+	var farms []arena.Coords
+	var farmTaken map[arena.Coords]bool
 	for _, bee := range idle {
 		if assigned[bee.Coords] {
 			continue
@@ -598,6 +721,39 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 			if d := toHunt.At(bee.Coords); d > 1 && d <= P.HuntRadius {
 				p.Move(bee.Coords, toHunt, bot.PrioMove)
 				b.stats["hunt"]++
+				continue
+			}
+		}
+		if P.FarmGuard && turn >= P.FarmFrom && P.FarmRadius > 0 {
+			if farmTaken == nil {
+				farmTaken = map[arena.Coords]bool{}
+				for _, fs := range fieldOrder {
+					if isFarm(fs.f.Coords) && fs.est > 0 {
+						farms = append(farms, fs.f.Coords)
+					}
+				}
+				for _, o := range w.Bees {
+					if slices.Contains(farms, o.Coords) {
+						farmTaken[o.Coords] = true // one of ours is there already
+					}
+				}
+			}
+			if slices.Contains(farms, bee.Coords) {
+				p.Stay(bee.Coords)
+				b.stats["farm"]++
+				continue
+			}
+			d := w.DistTo(bee.Coords)
+			best, bestDist := arena.Coords{}, -1
+			for _, f := range farms {
+				if dd := d.At(f); dd > 0 && !farmTaken[f] && (bestDist < 0 || dd < bestDist) {
+					best, bestDist = f, dd
+				}
+			}
+			if bestDist > 0 {
+				farmTaken[best] = true
+				p.MoveTo(bee.Coords, best, bot.PrioMove)
+				b.stats["farm"]++
 				continue
 			}
 		}
@@ -613,6 +769,27 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 				taken[best] = true
 				p.MoveTo(bee.Coords, best, bot.PrioMove)
 				b.stats["explore"]++
+				continue
+			}
+		}
+		if P.ClearRing > 0 && w.AdjacentToOwnHive(bee.Coords) {
+			if toOff == nil {
+				var goals []arena.Coords
+				for i := range bot.GridSize {
+					if int(toHive[i]) != P.ClearRing-1 || w.StaticBlocked(i) {
+						continue
+					}
+					c := bot.At(i)
+					if fs := fields[c]; fs != nil && fs.est > 0 {
+						continue
+					}
+					goals = append(goals, c)
+				}
+				toOff = w.DistToAny(goals)
+			}
+			if toOff.At(bee.Coords) > 0 {
+				p.Move(bee.Coords, toOff, bot.PrioMove)
+				b.stats["clearRing"]++
 				continue
 			}
 		}
@@ -637,6 +814,9 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 	}
 	target := int(math.Round(P.BeesPerField * float64(useful)))
 	target = max(P.MinBees, min(P.MaxBees, target)) + b.ExtraBees
+	if P.FarmKeepers > 0 {
+		target += len(b.keptFarms) // the keepers do not harvest elsewhere
+	}
 	if P.SpawnMinShare > 0 && len(w.Bees) >= P.MinBees {
 		supply := 0
 		for _, fs := range fieldOrder {
@@ -677,5 +857,11 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 		b.log.Event(w.Turn, "status", map[string]any{"bees": len(w.Bees), "target": target, "useful": useful,
 			"flowers": w.Resources, "radius": w.Radius, "idle": len(idle) - len(assigned)})
 	}
-	return p.Orders()
+	orders := p.Orders()
+	if turn > 100 && turn <= 200 {
+		b.stats["stuckCarry100"] += float64(p.StuckCarriers)
+		b.stats["stuckEmpty100"] += float64(p.StuckEmpty)
+		b.stats["beeTurns100"] += float64(len(w.Bees))
+	}
+	return orders
 }
