@@ -116,6 +116,14 @@ type EconomyParams struct {
 	// the builder walks (0: trip-savings scoring)
 	SiteCluster int     `json:"siteCluster"`
 	SiteWalk    float64 `json:"siteWalk"`
+	// SiteOnField: a hive may also be built on a field cell (its flowers are lost:
+	// they count against the site)
+	SiteOnField bool `json:"siteOnField"`
+	// SiteAdj: extra weight of the flowers on fields next to a site, on top of
+	// the scoring above
+	SiteAdj float64 `json:"siteAdj"`
+	// SiteGap: minimum distance between two of our hives (0: 4)
+	SiteGap int `json:"siteGap"`
 }
 
 func EconomyDefaults() EconomyParams {

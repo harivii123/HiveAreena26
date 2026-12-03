@@ -129,7 +129,8 @@ func (b *Forager) chooseSite(toHive bot.Distances, emergency bool) (*arena.Coord
 	for i := range bot.GridSize {
 		c := bot.At(i)
 		cell := w.CellAt(c)
-		if cell != bot.Empty || w.StaticBlocked(i) || reach.At(c) < 0 {
+		onField := cell == bot.Field && b.P.SiteOnField && !emergency
+		if (cell != bot.Empty && !onField) || w.StaticBlocked(i) || reach.At(c) < 0 {
 			continue
 		}
 		if e := w.EntityAt(c); e != nil && !(e.Type == arena.BEE && e.Player == w.Player) {
@@ -172,9 +173,13 @@ func (b *Forager) chooseSite(toHive bot.Distances, emergency bool) (*arena.Coord
 		if nearEnemy {
 			continue
 		}
+		gap := 4
+		if b.P.SiteGap > 0 {
+			gap = b.P.SiteGap
+		}
 		tooClose := false
 		for _, h := range w.Hives {
-			if h.Distance(c) < 4 {
+			if h.Distance(c) < gap {
 				tooClose = true
 			}
 		}
@@ -182,10 +187,20 @@ func (b *Forager) chooseSite(toHive bot.Distances, emergency bool) (*arena.Coord
 			continue
 		}
 		score := 0.0
+		if !emergency && (onField || b.P.SiteAdj > 0) {
+			for _, f := range fields {
+				switch f.c.Distance(c) {
+				case 0:
+					score -= f.value // lost under the hive
+				case 1:
+					score += b.P.SiteAdj * f.value
+				}
+			}
+		}
 		if R := b.P.SiteCluster; R > 0 && !emergency {
 			for _, f := range fields {
 				d := f.c.Distance(c)
-				if d > R {
+				if d > R || d == 0 {
 					continue
 				}
 				served := false
