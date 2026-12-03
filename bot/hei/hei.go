@@ -79,6 +79,11 @@ type Params struct {
 	// (a rival rush locking us too: keep our lock) (0: no condition)
 	RushRivalTurn int `json:"rushRivalTurn"`
 	RushRivalStay int `json:"rushRivalStay"`
+	// Lost walls: once this many of our walls on the enemy home ring were destroyed
+	// in total, build a wall there only when at least RushLostReserve flowers remain
+	// after paying (0: no limit)
+	RushLostStop    int `json:"rushLostStop"`
+	RushLostReserve int `json:"rushLostReserve"`
 	// Escaped lock: once we see an enemy hive that is not a base before turn
 	// RushExpandBy, abandon the rush (profile "<players>a"), or with
 	// RushExpandKeep keep the rushers where they are and apply profile "<players>e"
@@ -123,8 +128,10 @@ type Hei struct {
 	firstRingWall int  // turn we first saw one of our walls on the enemy home ring (0: not yet)
 	rivalRush     bool // an enemy wall stood on our home ring before RushRivalTurn
 	rivalStay     map[arena.Coords]int
-	escaped       int  // turn we saw an enemy hive that is not a base (0: not yet)
-	profile       bool // the per-format profile was applied
+	escaped       int                   // turn we saw an enemy hive that is not a base (0: not yet)
+	lostRing      map[arena.Coords]bool // our walls seen on the enemy home ring last turn (all game)
+	lostWalls     int                   // ... destroyed so far
+	profile       bool                  // the per-format profile was applied
 }
 
 // applyProfile overrides the parameters with the profile of this format
@@ -171,6 +178,7 @@ func (s *Hei) Summary() map[string]any {
 	out["rushAbortTurn"] = s.abortTurn
 	out["rushBrokenWalls"] = s.brokenWalls
 	out["rushEscapedTurn"] = s.escaped
+	out["rushLostWalls"] = s.lostWalls
 	return out
 }
 
@@ -278,6 +286,32 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 			s.aborted, s.abortTurn = true, turn
 			s.applyNamed(strconv.Itoa(w.NumPlayers) + "a")
 		}
+	}
+	// Lost walls (all game): our walls on the enemy home ring that disappeared
+	if rushing && !s.aborted && len(w.EnemyBases) > 0 {
+		target := w.EnemyBases[0]
+		for _, b := range w.EnemyBases[1:] {
+			if b.Distance(w.StartHive) < target.Distance(w.StartHive) {
+				target = b
+			}
+		}
+		now := map[arena.Coords]bool{}
+		for k := range 6 {
+			c := bot.Neighbour(target, k)
+			if !w.Visible(c) {
+				if s.lostRing[c] {
+					now[c] = true
+				}
+				continue
+			}
+			e := w.EntityAt(c)
+			if e != nil && e.Type == arena.WALL && e.Player == w.Player {
+				now[c] = true
+			} else if s.lostRing[c] {
+				s.lostWalls++
+			}
+		}
+		s.lostRing = now
 	}
 	// Escaped lock: the enemy built a hive away from its base
 	if rushing && !s.aborted && s.escaped == 0 && turn < s.P.RushExpandBy {
@@ -397,7 +431,8 @@ func (s *Hei) Think(view *arena.GameState, player int) []arena.Order {
 				parkedOthers++
 			}
 			f.ExtraBees++
-			if base && wallsUseful && budget >= int(w.Rules.WallCost) && (s.P.RushWallBudget == 0 || s.rushWalls < s.P.RushWallBudget) {
+			rationed := s.P.RushLostStop > 0 && s.lostWalls >= s.P.RushLostStop && budget-int(w.Rules.WallCost) < s.P.RushLostReserve
+			if base && wallsUseful && !rationed && budget >= int(w.Rules.WallCost) && (s.P.RushWallBudget == 0 || s.rushWalls < s.P.RushWallBudget) {
 				// Wall a neighbouring free ring cell
 				walled := false
 				for j := range 6 {

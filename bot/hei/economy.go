@@ -21,6 +21,12 @@ type EconomyParams struct {
 	// No spawn while the flowers estimated on the fields we forage are fewer than
 	// this many per bee (counting the new one) (0: no limit)
 	SpawnMinShare float64 `json:"spawnMinShare"`
+	// SpawnPayback x > 0: spawn only while a new bee's expected extra harvest is at
+	// least x bee costs
+	SpawnPayback float64 `json:"spawnPayback"`
+	// SpawnModel: with SpawnPayback, estimate the other players' harvest from how fast
+	// the known flowers disappear (last 50 turns) compared with our own pickups
+	SpawnModel bool `json:"spawnModel"`
 	// Farms: fields within FarmRadius of one of our hives keep a floor of 1 (race
 	// mode included, until StripTurn); from FarmFrom, idle bees stand on the
 	// living farm fields (one bee each) so that nobody else can pick them
@@ -55,6 +61,9 @@ type EconomyParams struct {
 	GuardRadius     int  `json:"guardRadius"`      // empty bees attack enemy bees adjacent to them within this distance of our hives
 	SealedUnseal    bool `json:"sealedUnseal"`     // when every door is blocked, all bees go and attack the walls
 	UnsealMaxPlayer int  `json:"unsealMaxPlayers"` // ... only in games with at most this many players (0: all)
+	// DoorFutile N > 0: an empty bee next to our hive that can step away skips the walls
+	// rebuilt at least N times within 10 turns of disappearing
+	DoorFutile int `json:"doorFutile"`
 
 	// v0.3 knobs
 	ExpandSave      bool `json:"expandSave"`      // choose the site first, then save for the hive (no spawning meanwhile)
@@ -128,7 +137,12 @@ type Forager struct {
 	log       bot.Logger
 	W         *bot.World
 	stats     map[string]float64
-	site      *arena.Coords // where the next hive is being built
+	poolHist  []int                 // flowers estimated on the known fields, per turn (SpawnModel)
+	pickHist  []float64             // our pickups so far, per turn (SpawnModel)
+	prevSeal  map[arena.Coords]bool // walls next to our hives last turn (DoorFutile)
+	sealGone  map[arena.Coords]uint // cell -> turn such a wall disappeared
+	sealAgain map[arena.Coords]int  // cell -> times a wall reappeared there soon after
+	site      *arena.Coords         // where the next hive is being built
 	siteSince uint
 	contested map[arena.Coords]uint // field -> last turn an enemy bee was seen next to it
 	enemySeen map[arena.Coords]uint // cell -> last turn an enemy bee was seen there
@@ -298,6 +312,26 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 				}
 			}
 		}
+	}
+
+	// Rebuilt walls: a wall next to our hive that reappears soon after it was destroyed
+	if P.DoorFutile > 0 {
+		if b.sealGone == nil {
+			b.sealGone, b.sealAgain = map[arena.Coords]uint{}, map[arena.Coords]int{}
+		}
+		for c := range sealWalls {
+			if !b.prevSeal[c] {
+				if t, ok := b.sealGone[c]; ok && w.Turn-t <= 10 {
+					b.sealAgain[c]++
+				}
+			}
+		}
+		for c := range b.prevSeal {
+			if !sealWalls[c] && w.Visible(c) {
+				b.sealGone[c] = w.Turn
+			}
+		}
+		b.prevSeal = sealWalls
 	}
 
 	// Fields enemy bees come near: they will strip them, take everything
@@ -621,8 +655,13 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 			// Break a wall sealing our hive
 			if len(sealWalls) > 0 {
 				done := false
+				leave := P.DoorFutile > 0 && w.AdjacentToOwnHive(c) && canLeaveDoor(w, c)
 				for k := range 6 {
-					if sealWalls[bot.Neighbour(c, k)] {
+					n := bot.Neighbour(c, k)
+					if leave && sealWalls[n] && b.sealAgain[n] >= P.DoorFutile {
+						continue
+					}
+					if sealWalls[n] {
 						p.Act(arena.Order{Type: arena.ATTACK, Coords: c, Direction: bot.Dirs[k]}, bot.PrioAttack)
 						b.stats["unseal"]++
 						done = true
@@ -826,6 +865,71 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 			target = 0
 		}
 	}
+	if P.SpawnPayback > 0 && P.SpawnModel {
+		pool, trips, nf, alive := 0, 0, 0, 0
+		for _, f := range w.FieldList() {
+			e := Estimate(w, f)
+			pool += e
+			if e > 0 {
+				alive++
+			}
+		}
+		for _, fs := range fieldOrder {
+			if fs.est > 0 {
+				trips += fs.trip
+				nf++
+			}
+		}
+		b.poolHist = append(b.poolHist, pool)
+		b.pickHist = append(b.pickHist, b.stats["pickup"])
+		const win = 50
+		if len(w.Bees) >= P.MinBees && target > len(w.Bees) && len(b.poolHist) > win && nf > 0 && w.Rules.MaxTurns > 0 {
+			k := len(b.poolHist) - 1
+			regrow := 0.0
+			if w.Rules.RegrowInterval > 0 {
+				regrow = float64(alive) * win / float64(w.Rules.RegrowInterval)
+			}
+			total := float64(b.poolHist[k-win]-b.poolHist[k]) + regrow // all players' pickups
+			ours := b.pickHist[k] - b.pickHist[k-win]
+			n := float64(len(w.Bees))
+			others := 0.0
+			if ours > 0 {
+				others = n * max(0, total-ours) / ours
+			} else if total > 0 {
+				others = 3 * n
+			}
+			left := float64(int(w.Rules.MaxTurns) - turn)
+			trip := float64(trips)/float64(nf)*2 + 2
+			carry := left / trip
+			supply := float64(pool) // no future regrowth: contested fields get emptied
+			take := func(n float64) float64 { return min(n*carry, supply*n/(n+others)) }
+			gain := take(n+1) - take(n)
+			b.stats["spawnGainLast"] = gain
+			b.stats["spawnOthersLast"] = others
+			if gain < P.SpawnPayback*float64(w.Rules.BeeCost) {
+				target = len(w.Bees)
+			}
+		}
+	} else if P.SpawnPayback > 0 && len(w.Bees) >= P.MinBees && target > len(w.Bees) {
+		pool, trips, nf := 0, 0, 0
+		for _, fs := range fieldOrder {
+			if fs.est > 0 {
+				pool += fs.est
+				trips += fs.trip
+				nf++
+			}
+		}
+		n, np := float64(len(w.Bees)), float64(max(1, w.NumPlayers))
+		gain := float64(pool) * (np - 1) / (np * (np*n + 1))
+		if nf > 0 && w.Rules.MaxTurns > 0 {
+			trip := float64(trips)/float64(nf)*2 + 2
+			gain = min(gain, float64(int(w.Rules.MaxTurns)-turn)/trip)
+		}
+		b.stats["spawnGainLast"] = gain
+		if gain < P.SpawnPayback*float64(w.Rules.BeeCost) {
+			target = len(w.Bees)
+		}
+	}
 	if turn < P.SpawnStopTurn && len(w.Bees) < target && len(w.Hives) > 0 {
 		var goals []arena.Coords
 		for _, fs := range fieldOrder {
@@ -864,4 +968,15 @@ func (b *Forager) Plan(p *bot.Planner) []arena.Order {
 		b.stats["beeTurns100"] += float64(len(w.Bees))
 	}
 	return orders
+}
+
+// canLeaveDoor: a free cell next to c that is not next to one of our hives
+func canLeaveDoor(w *bot.World, c arena.Coords) bool {
+	for k := range 6 {
+		n := bot.Neighbour(c, k)
+		if w.CellAt(n).Walkable() && w.EntityAt(n) == nil && !w.AdjacentToOwnHive(n) {
+			return true
+		}
+	}
+	return false
 }
