@@ -39,7 +39,10 @@ This file is public (the repository must be public for the ladder): **no strateg
    (mean place per format) and beats it head-to-head (95% CI above 50%) in the formats where it
    plays differently, and in every other format either plays identically (verified:
    same maps, same games, same flowers) or is not significantly worse; does not regress against the
-   zoo; never crashes, stays far below 300 ms per turn, never exceeds the order cap. Then: copy it to `bot/<name>/`, set `bot.DefaultStrategy`,
+   zoo; never crashes, stays far below 300 ms per turn, never exceeds the order cap.
+   **Since 2026-12-03 (user decision), also:** in real matches (official runner, same maps and
+   seats) the candidate significantly beats the previous version, and shows a major gain against
+   clauden in multiplayer (3p/4p/6p). In-process results alone are not enough. Then: copy it to `bot/<name>/`, set `bot.DefaultStrategy`,
    `bot.DefaultParams` and `bot.Version`, import it in `cmd/agent`, add a row to README §8, run
    `go vet ./... && go test ./...` and `scripts/ladder_test.sh --committed`, commit with the evidence,
    then check that a fresh clone builds and passes the tests
