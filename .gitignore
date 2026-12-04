@@ -8,3 +8,6 @@
 
 # Build outputs (go build -o bin/...)
 /bin/
+
+# README kept local for now (user decision 2026-12-05)
+/README.md
