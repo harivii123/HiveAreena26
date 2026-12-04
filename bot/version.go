@@ -5,8 +5,8 @@ import "encoding/json"
 // The bot the ladder agent plays by default: updated when a new winner is
 // promoted from the lab (see CLAUDE.md).
 const (
-	Version         = "0.12"
-	DefaultStrategy = "hei"
+	Version         = "0.14"
+	DefaultStrategy = "terra"
 )
 
 // DefaultParams are the parameters of the default strategy (nil: its defaults)
