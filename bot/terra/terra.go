@@ -22,51 +22,58 @@ func init() {
 }
 
 type Params struct {
-	Floor       int     `json:"floor"`       // flowers kept on the fields we keep
-	SaveBees    int     `json:"saveBees"`    // bees needed before planning an extra hive
-	SiteMin     float64 `json:"siteMin"`     // minimum value of a hive site
-	SiteWalk    float64 `json:"siteWalk"`    // value lost per step to the site
-	SiteNear    float64 `json:"siteNear"`    // weight of the fields two steps from a site
-	HoldValue   float64 `json:"holdValue"`   // share of a field's future regrowth counted in site values
-	MaxHives    int     `json:"maxHives"`    //
-	MaxBees     int     `json:"maxBees"`     //
-	Workers     int     `json:"workers"`     // bees spawned for fields no hive serves
-	HoldFrom    int     `json:"holdFrom"`    // from this turn every living served field gets a keeper
-	SquatFrom   int     `json:"squatFrom"`   // from this turn idle bees stand on living fields of our side
-	SideMargin  int     `json:"sideMargin"`  // a field is ours to keep if (dist to our hives) <= (dist to enemy bases) + margin
-	Deny        bool    `json:"deny"`        // strip the fields that are not ours to keep
-	SaveStrict  bool    `json:"saveStrict"`  // no spawn while saving for a hive
-	RemoteW     float64 `json:"remoteW"`     // job cost: bee->field + w * field->delivery cell
-	RemotePen   float64 `json:"remotePen"`   // extra cost of a field no hive serves
-	KeepPen     float64 `json:"keepPen"`     // extra cost of a keep job (no flower to pick)
-	EnemyGap    int     `json:"enemyGap"`    // no hive site this close to an enemy hive or base
-	Retaliate   bool    `json:"retaliate"`   // idle bees attack adjacent enemy carriers and intruders on our fields
-	Explore     bool    `json:"explore"`     // idle bees explore while the map is not known
-	SpawnEnd    int     `json:"spawnEnd"`    // no spawn in the last N turns
-	DoorYield   bool    `json:"doorYield"`   // an empty bee on a hive's last free door steps away for a carrier
-	OpenDoors   bool    `json:"openDoors"`   // carriers head for delivery cells no wall or enemy takes
-	Unseal      bool    `json:"unseal"`      // break walls next to our hives (all bees when every door is blocked)
-	ScoutSite   bool    `json:"scoutSite"`   // the scout stops once a hive site is chosen
-	ScoutFrom   int     `json:"scoutFrom"`   // scout only with at least this many players
-	LatePick    bool    `json:"latePick"`    // a pick next to an enemy bee is our last order
-	ThreatWait  int     `json:"threatWait"`  // next to an enemy bee, pick only from a field with at least this many flowers (0: always)    // a pick next to an enemy bee is our last order
-	ExploreAll  bool    `json:"exploreAll"`  // idle bees explore the unknown cells even once the map's symmetry is known
-	InferDecay  int     `json:"inferDecay"`  // fields inferred on the others' side lose a flower every this many turns (0: never)
-	ThreatFrom  int     `json:"threatFrom"`  // keepers guard threatened served fields from this turn
-	SpawnFirst  bool    `json:"spawnFirst"`  // spawn onto a rich field next to a hive rather than send a bee from afar
-	NearDist    int     `json:"nearDist"`    // ... unless a free bee is this close to it
-	SpawnRich   int     `json:"spawnRich"`   // ... with at least this many flowers to pick
-	SiteSwitch  float64 `json:"siteSwitch"`  // move to a better site while building if its score is this much higher (share)
-	SiteSave    bool    `json:"siteSave"`    // value a site's fields by the walking it saves them
-	ScoutUntil  int     `json:"scoutUntil"`  // one bee explores around our base until this turn
-	ScoutRadius int     `json:"scoutRadius"` // ... up to this distance from it
-	BeesPerHive float64 `json:"beesPerHive"` // plan a new hive only with at least this many bees per hive
-	OpenServed  int     `json:"openServed"`  // plan a new hive only while at most this many rich served fields lack a bee
-	ThreatDist  int     `json:"threatDist"`  // a served field with an enemy bee this close gets a keeper at once
-	RemoteMax   int     `json:"remoteMax"`   // workers are spawned for fields at most this far from a delivery cell
-	RemoteMin   int     `json:"remoteMin"`   // ... with at least this many flowers to take
-	SafePick    bool    `json:"safePick"`    // a bee next to an enemy bee does not pick (it would be robbed): it attacks it
-	HiveEnd     int     `json:"hiveEnd"`     // no new hive in the last N turns
+	Floor         int     `json:"floor"`         // flowers kept on the fields we keep
+	SaveBees      int     `json:"saveBees"`      // bees needed before planning an extra hive
+	SiteMin       float64 `json:"siteMin"`       // minimum value of a hive site
+	SiteWalk      float64 `json:"siteWalk"`      // value lost per step to the site
+	SiteNear      float64 `json:"siteNear"`      // weight of the fields two steps from a site
+	HoldValue     float64 `json:"holdValue"`     // share of a field's future regrowth counted in site values
+	MaxHives      int     `json:"maxHives"`      //
+	MaxBees       int     `json:"maxBees"`       //
+	Workers       int     `json:"workers"`       // bees spawned for fields no hive serves
+	HoldFrom      int     `json:"holdFrom"`      // from this turn every living served field gets a keeper
+	SquatFrom     int     `json:"squatFrom"`     // from this turn idle bees stand on living fields of our side
+	SideMargin    int     `json:"sideMargin"`    // a field is ours to keep if (dist to our hives) <= (dist to enemy bases) + margin
+	Deny          bool    `json:"deny"`          // strip the fields that are not ours to keep
+	SaveStrict    bool    `json:"saveStrict"`    // no spawn while saving for a hive
+	RemoteW       float64 `json:"remoteW"`       // job cost: bee->field + w * field->delivery cell
+	RemotePen     float64 `json:"remotePen"`     // extra cost of a field no hive serves
+	KeepPen       float64 `json:"keepPen"`       // extra cost of a keep job (no flower to pick)
+	EnemyGap      int     `json:"enemyGap"`      // no hive site this close to an enemy hive or base
+	Retaliate     bool    `json:"retaliate"`     // idle bees attack adjacent enemy carriers and intruders on our fields
+	Explore       bool    `json:"explore"`       // idle bees explore while the map is not known
+	SpawnEnd      int     `json:"spawnEnd"`      // no spawn in the last N turns
+	DoorYield     bool    `json:"doorYield"`     // an empty bee on a hive's last free door steps away for a carrier
+	OpenDoors     bool    `json:"openDoors"`     // carriers head for delivery cells no wall or enemy takes
+	Unseal        bool    `json:"unseal"`        // break walls next to our hives (all bees when every door is blocked)
+	ScoutSite     bool    `json:"scoutSite"`     // the scout stops once a hive site is chosen
+	ScoutFrom     int     `json:"scoutFrom"`     // scout only with at least this many players
+	LatePick      bool    `json:"latePick"`      // a pick next to an enemy bee is our last order
+	ThreatWait    int     `json:"threatWait"`    // next to an enemy bee, pick only from a field with at least this many flowers (0: always)    // a pick next to an enemy bee is our last order
+	ExploreAll    bool    `json:"exploreAll"`    // idle bees explore the unknown cells even once the map's symmetry is known
+	InferDecay    int     `json:"inferDecay"`    // fields inferred on the others' side lose a flower every this many turns (0: never)
+	ThreatFrom    int     `json:"threatFrom"`    // keepers guard threatened served fields from this turn
+	SpawnFirst    bool    `json:"spawnFirst"`    // spawn onto a rich field next to a hive rather than send a bee from afar
+	NearDist      int     `json:"nearDist"`      // ... unless a free bee is this close to it
+	SpawnRich     int     `json:"spawnRich"`     // ... with at least this many flowers to pick
+	SiteSwitch    float64 `json:"siteSwitch"`    // move to a better site while building if its score is this much higher (share)
+	SiteSave      bool    `json:"siteSave"`      // value a site's fields by the walking it saves them
+	ScoutUntil    int     `json:"scoutUntil"`    // one bee explores around our base until this turn
+	ScoutRadius   int     `json:"scoutRadius"`   // ... up to this distance from it
+	BeesPerHive   float64 `json:"beesPerHive"`   // plan a new hive only with at least this many bees per hive
+	OpenServed    int     `json:"openServed"`    // plan a new hive only while at most this many rich served fields lack a bee
+	ThreatDist    int     `json:"threatDist"`    // a served field with an enemy bee this close gets a keeper at once
+	RemoteMax     int     `json:"remoteMax"`     // workers are spawned for fields at most this far from a delivery cell
+	RemoteMin     int     `json:"remoteMin"`     // ... with at least this many flowers to take
+	SafePick      bool    `json:"safePick"`      // a bee next to an enemy bee does not pick (it would be robbed): it attacks it
+	HiveEnd       int     `json:"hiveEnd"`       // no new hive in the last N turns
+	SafeFrom      int     `json:"safeFrom"`      // safePick only from this turn
+	SiteContest   float64 `json:"siteContest"`   // extra site value of fields nearer an enemy home than our hives
+	BuildLate     bool    `json:"buildLate"`     // the builder works until the stock arrives as it does
+	BuildSlack    float64 `json:"buildSlack"`    // turns of margin for buildLate
+	CarrierFirst  bool    `json:"carrierFirst"`  // an empty bee next to an enemy carrier attacks it before anything else
+	CarrierEscape bool    `json:"carrierEscape"` // a carrier next to an enemy bee delivers or steps away before our other orders
+	RemoteSafe    bool    `json:"remoteSafe"`    // no pick on a field no hive of ours serves while an enemy bee is next to it
 	// per-format overrides, applied on the first turn: "<players>" -> params
 	Profiles map[string]json.RawMessage `json:"profiles,omitempty"`
 }
@@ -75,8 +82,12 @@ func Defaults() Params {
 	return Params{Floor: 1, SaveBees: 4, SiteMin: 20, SiteWalk: 0.5, SiteNear: 0.3, HoldValue: 0.5,
 		MaxHives: 12, MaxBees: 40, Workers: 3, HoldFrom: 150, SquatFrom: 250, SideMargin: 0, Deny: true,
 		RemoteW: 1, RemotePen: 2, KeepPen: 8, EnemyGap: 3, Retaliate: true, Explore: true,
-		SpawnEnd: 15, HiveEnd: 150, ThreatDist: 3, RemoteMax: 6, RemoteMin: 3, OpenServed: 1, SafePick: false, BeesPerHive: 3, SiteSwitch: 0.2, SiteSave: true, DoorYield: true, OpenDoors: true, Unseal: true, ScoutSite: true, ScoutFrom: 2, ThreatWait: 0, LatePick: true, ExploreAll: true, InferDecay: 6, ThreatFrom: 0, SpawnFirst: true, NearDist: 2, SpawnRich: 2, ScoutUntil: 40, ScoutRadius: 8,
-		Profiles: map[string]json.RawMessage{"6": json.RawMessage(`{"beesPerHive": 2, "openServed": 3}`)}}
+		SpawnEnd: 15, HiveEnd: 150, ThreatDist: 3, RemoteMax: 6, RemoteMin: 3, OpenServed: 1, SafePick: false, BeesPerHive: 3, SiteSwitch: 0.2, SiteSave: true, DoorYield: true, OpenDoors: true, Unseal: true, ScoutSite: true, ScoutFrom: 2, ThreatWait: 0, LatePick: true, ExploreAll: true, InferDecay: 6, ThreatFrom: 0, SpawnFirst: true, NearDist: 2, SpawnRich: 2, ScoutUntil: 40, ScoutRadius: 8, BuildSlack: 2,
+		CarrierFirst: true, CarrierEscape: true, BuildLate: true,
+		Profiles: map[string]json.RawMessage{
+			"2": json.RawMessage(`{"spawnEnd": 700}`),
+			"4": json.RawMessage(`{"carrierFirst": false, "carrierEscape": false, "buildLate": false}`),
+			"6": json.RawMessage(`{"beesPerHive": 2, "openServed": 3}`)}}
 }
 
 type Terra struct {
@@ -95,6 +106,9 @@ type Terra struct {
 	nbees   int
 	stats   map[string]float64
 	profile bool // the per-format profile was applied
+	// income tracking (buildLate)
+	lastTurn, lastRes, lastSpent int
+	incomes                      []int
 }
 
 func New(raw json.RawMessage, env bot.Env) (bot.Bot, any, error) {
@@ -112,7 +126,7 @@ func New(raw json.RawMessage, env bot.Env) (bot.Bot, any, error) {
 	if log == nil {
 		log = bot.NopLogger{}
 	}
-	return &Terra{P: p, W: bot.NewWorld(), rng: rand.New(rand.NewSource(env.Seed)), log: log, stats: map[string]float64{}}, p, nil
+	return &Terra{P: p, W: bot.NewWorld(), rng: rand.New(rand.NewSource(env.Seed)), log: log, stats: map[string]float64{}, lastTurn: -1}, p, nil
 }
 
 func (t *Terra) Summary() map[string]any {
@@ -137,14 +151,15 @@ func estimate(w *bot.World, f *bot.FieldInfo) int {
 }
 
 type fieldState struct {
-	f      *bot.FieldInfo
-	est    int
-	floor  int
-	served bool // next to one of our hives
-	threat bool // an enemy bee is near
-	side   bool // ours to keep
-	bee    int  // index of our bee standing on it (-1: none)
-	taken  bool // a bee works or keeps it this turn
+	f       *bot.FieldInfo
+	est     int
+	floor   int
+	served  bool // next to one of our hives
+	threat  bool // an enemy bee is near
+	guarded bool // not served, an enemy bee next to it: no pick (remoteSafe)
+	side    bool // ours to keep
+	bee     int  // index of our bee standing on it (-1: none)
+	taken   bool // a bee works or keeps it this turn
 }
 
 const (
@@ -175,6 +190,12 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 	turn := int(w.Turn)
 	maxT := int(w.Rules.MaxTurns)
 	remaining := maxT - turn
+	if t.lastTurn >= 0 && turn == t.lastTurn+1 {
+		t.incomes = append(t.incomes, max(0, int(w.Resources)-t.lastRes+t.lastSpent))
+		if len(t.incomes) > 20 {
+			t.incomes = t.incomes[1:]
+		}
+	}
 	iv := max(1, int(w.Rules.RegrowInterval))
 	lastRegrow := (maxT - 1) / iv * iv
 	regrowLeft := func(at int) int {
@@ -262,6 +283,14 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 				}
 			}
 		}
+		if P.RemoteSafe && !fs.served {
+			for k := range 6 {
+				if e := w.EntityAt(bot.Neighbour(f.Coords, k)); e != nil && e.Type == arena.BEE && e.Player != w.Player {
+					fs.guarded = true
+					break
+				}
+			}
+		}
 		fields = append(fields, fs)
 		byCell[f.Coords] = fs
 	}
@@ -329,6 +358,16 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 				best, bestD = i, dd
 			}
 		}
+		if best >= 0 && P.BuildLate && bestD > 0 && resources < int(w.Rules.HiveCost) {
+			need, sum := float64(int(w.Rules.HiveCost)-resources), 0
+			for _, v := range t.incomes {
+				sum += v
+			}
+			if sum == 0 || need*float64(len(t.incomes))/float64(sum) > float64(bestD)+P.BuildSlack {
+				best = -1
+				t.tick("buildLater")
+			}
+		}
 		if best >= 0 {
 			assigned[best] = true
 			b := w.Bees[best]
@@ -378,6 +417,23 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 		}
 	}
 
+	// An empty bee next to an enemy carrier attacks it first
+	if P.CarrierFirst {
+		for i, b := range w.Bees {
+			if assigned[i] || b.HasFlower {
+				continue
+			}
+			if k := t.carrierNext(b.Coords); k >= 0 {
+				assigned[i] = true
+				if fs := byCell[b.Coords]; fs != nil {
+					fs.taken = true
+				}
+				p.Act(arena.Order{Type: arena.ATTACK, Coords: b.Coords, Direction: bot.Dirs[k]}, bot.PrioDeliver-1)
+				t.stats["carrierFirst"]++
+			}
+		}
+	}
+
 	// An empty bee on the last free door of a hive steps away when a carrier waits
 	if P.DoorYield {
 		t.doorYield(p, assigned)
@@ -393,8 +449,15 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 			fs.taken = true
 		}
 		t.tick("carry")
+		threatened := P.CarrierEscape && t.enemyNext(b.Coords) >= 0
 		if w.AdjacentToOwnHive(b.Coords) {
-			p.Act(arena.Order{Type: arena.FORAGE, Coords: b.Coords}, bot.PrioDeliver)
+			prio := bot.PrioDeliver
+			if threatened {
+				prio = bot.PrioDeliver - 2
+			}
+			p.Act(arena.Order{Type: arena.FORAGE, Coords: b.Coords}, prio)
+		} else if threatened && t.escape(p, b.Coords, toHive) {
+			t.stats["carrierEscape"]++
 		} else if toHive.At(b.Coords) > 0 {
 			p.Move(b.Coords, toHive, bot.PrioMove)
 		} else if k := t.sealWallNext(b.Coords); k >= 0 {
@@ -413,14 +476,22 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 		}
 		b := w.Bees[i]
 		avail := fs.est - fs.floor
+		if fs.guarded {
+			avail = 0
+		}
 		canDeliver := fs.served || remaining > toHive.At(b.Coords)+2
 		threatened := t.enemyNext(b.Coords) >= 0
 		switch {
+		case fs.guarded && fs.est-fs.floor > 0:
+			// hold it (nobody else picks it) until the enemy bee leaves
+			assigned[i], fs.taken = true, true
+			t.stats["guardWait"]++
+			t.idleAct(p, i, true)
 		case avail > 0 && canDeliver && threatened && P.ThreatWait > 0 && fs.est < P.ThreatWait && !draining:
 			assigned[i], fs.taken = true, true
 			t.stats["threatWait"]++
 			t.idleAct(p, i, true)
-		case avail > 0 && canDeliver && P.SafePick && t.enemyNext(b.Coords) >= 0:
+		case avail > 0 && canDeliver && P.SafePick && turn >= P.SafeFrom && t.enemyNext(b.Coords) >= 0:
 			assigned[i], fs.taken = true, true
 			k := t.enemyNext(b.Coords)
 			p.Act(arena.Order{Type: arena.ATTACK, Coords: b.Coords, Direction: bot.Dirs[k]}, bot.PrioAttack)
@@ -454,6 +525,9 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 			continue
 		}
 		avail := fs.est - fs.floor
+		if fs.guarded {
+			avail = 0
+		}
 		switch {
 		case avail > 0:
 			jobs = append(jobs, job{fs, jobPick})
@@ -552,6 +626,15 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 	}
 	orders = append(orders, extra...)
 	t.record(turn, fields)
+	t.lastTurn, t.lastRes, t.lastSpent = turn, int(w.Resources), 0
+	for _, o := range orders {
+		switch o.Type {
+		case arena.SPAWN:
+			t.lastSpent += int(w.Rules.BeeCost)
+		case arena.BUILD_HIVE:
+			t.lastSpent += int(w.Rules.HiveCost)
+		}
+	}
 	return orders
 }
 
@@ -585,6 +668,42 @@ func (t *Terra) scout(p *bot.Planner, assigned []bool) {
 	}
 	assigned[best] = true
 	p.Move(w.Bees[best].Coords, d, bot.PrioMove)
+}
+
+// escape: a threatened carrier steps towards the delivery cells before our
+// other orders (fewest enemy bees next to the new cell)
+func (t *Terra) escape(p *bot.Planner, c arena.Coords, toHive bot.Distances) bool {
+	w := t.W
+	cur := toHive.At(c)
+	best, bestD, bestE := -1, 0, 0
+	for k := range 6 {
+		n := bot.Neighbour(c, k)
+		d := toHive.At(n)
+		if d < 0 || (cur >= 0 && d >= cur) || w.EntityAt(n) != nil || w.StaticBlocked(bot.Idx(n)) {
+			continue
+		}
+		en := 0
+		for k2 := range 6 {
+			if e := w.EntityAt(bot.Neighbour(n, k2)); e != nil && e.Type == arena.BEE && e.Player != w.Player {
+				en++
+			}
+		}
+		if best < 0 || en < bestE || (en == bestE && d < bestD) {
+			best, bestD, bestE = k, d, en
+		}
+	}
+	return best >= 0 && p.MoveNow(c, best, bot.PrioDeliver-2)
+}
+
+// carrierNext returns the direction of an adjacent enemy bee carrying a flower, -1 if none
+func (t *Terra) carrierNext(c arena.Coords) int {
+	w := t.W
+	for k := range 6 {
+		if e := w.EntityAt(bot.Neighbour(c, k)); e != nil && e.Type == arena.BEE && e.Player != w.Player && e.HasFlower {
+			return k
+		}
+	}
+	return -1
 }
 
 // enemyNext returns the direction of an adjacent enemy bee (carriers first), -1 if none
@@ -952,6 +1071,9 @@ func (t *Terra) planSite(fields []*fieldState, byCell map[arena.Coords]*fieldSta
 				d = 10
 			}
 			v *= float64(d) / float64(d+1)
+		}
+		if !fs.side {
+			v *= 1 + P.SiteContest
 		}
 		return v
 	}
