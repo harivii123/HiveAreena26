@@ -211,7 +211,8 @@ go.mod           uses ./gameHostRepo for the official engine (replace directive)
 gameHostRepo/    the official repository, untouched
 bot/             the bot core: strategy interface and registry, world memory (with map symmetry
                  inference), path finding, order planner
-bot/hei/         our bot (HEI BOT): the current winner, played by the agent by default
+bot/terra/       our bot (HEI BOT) since 0.14: the current winner, played by the agent by default
+bot/hei/         our bot up to 0.12 (kept for comparisons)
 bot/baseline/    generic reference opponents: random (the official template), greedy (naive forager)
 agent/           the agent loop (joins, plays, never crashes), shared by cmd/agent and lab builds
 cmd/agent/       the program the ladder runs (agent/ with our strategies registered)
