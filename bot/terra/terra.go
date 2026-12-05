@@ -74,6 +74,15 @@ type Params struct {
 	CarrierFirst  bool    `json:"carrierFirst"`  // an empty bee next to an enemy carrier attacks it before anything else
 	CarrierEscape bool    `json:"carrierEscape"` // a carrier next to an enemy bee delivers or steps away before our other orders
 	RemoteSafe    bool    `json:"remoteSafe"`    // no pick on a field no hive of ours serves while an enemy bee is next to it
+	RegrowSide    bool    `json:"regrowSide"`    // fields out of sight regrow in our estimates only on our side
+	WorkerSeen    int     `json:"workerSeen"`    // workers only for fields seen within this many turns (0: any)
+	RaidFrom      int     `json:"raidFrom"`      // from this turn idle bees camp next to the served fields of the enemy with the most hives (0: never)
+	RaidMax       int     `json:"raidMax"`       // ... at most this many (0: every idle bee)
+	KeeperFree    bool    `json:"keeperFree"`    // a keeper with no enemy bee near takes a better job (its field stays a keep job)
+	SideGuard     bool    `json:"sideGuard"`     // idle bees attack enemy bees standing on any field of our side
+	StripRemote   bool    `json:"stripRemote"`   // fields no hive of ours serves (and not next to the planned site) keep no flower
+	ContestW      float64 `json:"contestW"`      // pick jobs on fields about as near an enemy home as our hives cost this much less
+	ContestBand   int     `json:"contestBand"`   // ... when (dist to enemy homes) - (dist to our hives) is within [-band, band]
 	// per-format overrides, applied on the first turn: "<players>" -> params
 	Profiles map[string]json.RawMessage `json:"profiles,omitempty"`
 }
@@ -85,7 +94,7 @@ func Defaults() Params {
 		SpawnEnd: 15, HiveEnd: 150, ThreatDist: 3, RemoteMax: 6, RemoteMin: 3, OpenServed: 1, SafePick: false, BeesPerHive: 3, SiteSwitch: 0.2, SiteSave: true, DoorYield: true, OpenDoors: true, Unseal: true, ScoutSite: true, ScoutFrom: 2, ThreatWait: 0, LatePick: true, ExploreAll: true, InferDecay: 6, ThreatFrom: 0, SpawnFirst: true, NearDist: 2, SpawnRich: 2, ScoutUntil: 40, ScoutRadius: 8, BuildSlack: 2,
 		CarrierFirst: true, CarrierEscape: true, BuildLate: true,
 		Profiles: map[string]json.RawMessage{
-			"2": json.RawMessage(`{"spawnEnd": 700}`),
+			"2": json.RawMessage(`{"spawnEnd": 700, "keeperFree": true, "threatDist": 1}`),
 			"4": json.RawMessage(`{"carrierFirst": false, "carrierEscape": false, "buildLate": false}`),
 			"6": json.RawMessage(`{"beesPerHive": 2, "openServed": 3}`)}}
 }
@@ -105,7 +114,8 @@ type Terra struct {
 	spend   int
 	nbees   int
 	stats   map[string]float64
-	profile bool // the per-format profile was applied
+	sideF   map[arena.Coords]bool // fields of our side with flowers (sideGuard)
+	profile bool                  // the per-format profile was applied
 	// income tracking (buildLate)
 	lastTurn, lastRes, lastSpent int
 	incomes                      []int
@@ -158,6 +168,7 @@ type fieldState struct {
 	threat  bool // an enemy bee is near
 	guarded bool // not served, an enemy bee next to it: no pick (remoteSafe)
 	side    bool // ours to keep
+	margin  int  // dist to enemy homes - dist to our hives
 	bee     int  // index of our bee standing on it (-1: none)
 	taken   bool // a bee works or keeps it this turn
 }
@@ -252,6 +263,8 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 	}
 	var fields []*fieldState
 	byCell := map[arena.Coords]*fieldState{}
+	sideF := map[arena.Coords]bool{}
+	t.sideF = sideF
 	for _, f := range w.FieldList() {
 		est := estimate(w, f)
 		if est <= 0 || !w.Foragable(f) {
@@ -260,6 +273,15 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 		fs := &fieldState{f: f, est: est, bee: -1}
 		fs.served = servedCell(f.Coords)
 		fs.side = len(enemyHomes) == 0 || distOf(f.Coords, w.Hives) <= distOf(f.Coords, enemyHomes)+P.SideMargin
+		if len(enemyHomes) > 0 {
+			fs.margin = distOf(f.Coords, enemyHomes) - distOf(f.Coords, w.Hives)
+		} else {
+			fs.margin = 1 << 10
+		}
+		if P.RegrowSide && !fs.side && !f.Inferred && fs.est > int(f.Resources) {
+			// out of sight on another player's side: its owner picks the regrowth
+			fs.est = int(f.Resources)
+		}
 		if f.Inferred && !fs.side && P.InferDecay > 0 {
 			// never seen, on another player's side: picked by its owner
 			if fs.est -= turn / P.InferDecay; fs.est <= 0 {
@@ -269,7 +291,7 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 		switch {
 		case draining:
 			fs.floor = 0
-		case fs.served || siteAdj[f.Coords] || fs.side || !P.Deny:
+		case fs.served || siteAdj[f.Coords] || (fs.side && !P.StripRemote) || !P.Deny:
 			fs.floor = P.Floor
 		}
 		if i, ok := beeAt[f.Coords]; ok {
@@ -293,6 +315,9 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 		}
 		fields = append(fields, fs)
 		byCell[f.Coords] = fs
+		if fs.side {
+			sideF[f.Coords] = true
+		}
 	}
 
 	// Delivery cells: next to our hives, not taken by a wall or an enemy
@@ -506,7 +531,7 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 			p.Act(arena.Order{Type: arena.FORAGE, Coords: b.Coords}, prio)
 			t.stats["picks"]++
 			t.tick("pick")
-		case fs.served && (turn >= P.HoldFrom || fs.threat) && !draining:
+		case fs.served && (turn >= P.HoldFrom || fs.threat) && !draining && !(P.KeeperFree && !fs.threat):
 			assigned[i], fs.taken = true, true
 			t.idleAct(p, i, true)
 		}
@@ -538,6 +563,27 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 			jobs = append(jobs, job{fs, jobSquat})
 		}
 	}
+	// Raiders: the empty bees no pick or keep job needs (before squatting)
+	if P.RaidFrom > 0 && turn >= P.RaidFrom {
+		free, need := 0, 0
+		for i, b := range w.Bees {
+			if !assigned[i] && !b.HasFlower {
+				free++
+			}
+		}
+		for _, jb := range jobs {
+			if jb.kind != jobSquat {
+				need++
+			}
+		}
+		lim := free - need
+		if P.RaidMax > 0 {
+			lim = min(lim, P.RaidMax)
+		}
+		if lim > 0 {
+			t.raid(p, assigned, lim)
+		}
+	}
 	type pair struct {
 		cost float64
 		bee  int
@@ -555,6 +601,9 @@ func (t *Terra) Think(view *arena.GameState, player int) []arena.Order {
 					th = 30
 				}
 				extra = P.RemotePen + P.RemoteW*float64(th)
+				if P.ContestW > 0 && jb.fs.margin >= -P.ContestBand && jb.fs.margin <= P.ContestBand {
+					extra -= P.ContestW
+				}
 			}
 		case jobKeep:
 			extra = P.KeepPen
@@ -670,6 +719,113 @@ func (t *Terra) scout(p *bot.Planner, assigned []bool) {
 	p.Move(w.Bees[best].Coords, d, bot.PrioMove)
 }
 
+// raid: idle empty bees camp next to the fields served by the hives of the
+// enemy with the most hives seen and attack the bees there (carriers first)
+func (t *Terra) raid(p *bot.Planner, assigned []bool, lim int) {
+	w := t.W
+	count := map[int]int{}
+	hives := bot.SortedCoords(w.EnemyHives)
+	for _, c := range hives {
+		count[w.EnemyHives[c]]++
+	}
+	leader, best := -1, 0
+	for pl := range w.NumPlayers {
+		if pl != w.Player && count[pl] > best {
+			leader, best = pl, count[pl]
+		}
+	}
+	if leader < 0 {
+		return
+	}
+	pos := map[arena.Coords]bool{}
+	for _, h := range hives {
+		if w.EnemyHives[h] != leader {
+			continue
+		}
+		for k := range 6 {
+			f := bot.Neighbour(h, k)
+			if w.CellAt(f) != bot.Field {
+				continue
+			}
+			for k2 := range 6 {
+				m := bot.Neighbour(f, k2)
+				if i := bot.Idx(m); i >= 0 && !w.StaticBlocked(i) {
+					pos[m] = true
+				}
+			}
+		}
+	}
+	if len(pos) == 0 {
+		return
+	}
+	attack := func(c arena.Coords) bool {
+		k := t.carrierNext(c)
+		if k < 0 {
+			for k2 := range 6 {
+				n := bot.Neighbour(c, k2)
+				if e := w.EntityAt(n); e != nil && e.Type == arena.BEE && e.Player != w.Player && w.CellAt(n) == bot.Field {
+					k = k2
+					break
+				}
+			}
+		}
+		if k < 0 {
+			return false
+		}
+		p.Act(arena.Order{Type: arena.ATTACK, Coords: c, Direction: bot.Dirs[k]}, bot.PrioAttack)
+		t.stats["raidAttack"]++
+		return true
+	}
+	n := 0
+	for i, b := range w.Bees {
+		if assigned[i] || b.HasFlower || !pos[b.Coords] || n >= lim {
+			continue
+		}
+		assigned[i] = true
+		n++
+		t.stats["raidHold"]++
+		if !attack(b.Coords) {
+			p.Stay(b.Coords)
+		}
+	}
+	var free []arena.Coords
+	for _, c := range bot.SortedCoords(pos) {
+		if w.EntityAt(c) == nil {
+			free = append(free, c)
+		}
+	}
+	if len(free) == 0 {
+		return
+	}
+	d := w.DistToAny(free)
+	type cand struct{ i, d int }
+	var cs []cand
+	for i, b := range w.Bees {
+		if assigned[i] || b.HasFlower {
+			continue
+		}
+		if dd := d.At(b.Coords); dd > 0 {
+			cs = append(cs, cand{i, dd})
+		}
+	}
+	slices.SortStableFunc(cs, func(a, b cand) int { return a.d - b.d })
+	for _, c := range cs {
+		if n >= lim {
+			break
+		}
+		assigned[c.i] = true
+		n++
+		t.stats["raidMove"]++
+		b := w.Bees[c.i]
+		if k := t.carrierNext(b.Coords); k >= 0 {
+			p.Act(arena.Order{Type: arena.ATTACK, Coords: b.Coords, Direction: bot.Dirs[k]}, bot.PrioAttack)
+			t.stats["raidAttack"]++
+			continue
+		}
+		p.Move(b.Coords, d, bot.PrioMove)
+	}
+}
+
 // escape: a threatened carrier steps towards the delivery cells before our
 // other orders (fewest enemy bees next to the new cell)
 func (t *Terra) escape(p *bot.Planner, c arena.Coords, toHive bot.Distances) bool {
@@ -737,7 +893,7 @@ func (t *Terra) idleAct(p *bot.Planner, i int, keeper bool) {
 			if e == nil || e.Type != arena.BEE || e.Player == w.Player {
 				continue
 			}
-			intruder := w.CellAt(n) == bot.Field && w.AdjacentToOwnHive(n)
+			intruder := w.CellAt(n) == bot.Field && (w.AdjacentToOwnHive(n) || (t.P.SideGuard && t.sideF[n]))
 			if e.HasFlower || intruder {
 				p.Act(arena.Order{Type: arena.ATTACK, Coords: b.Coords, Direction: bot.Dirs[k]}, bot.PrioAttack)
 				return
@@ -979,6 +1135,9 @@ func (t *Terra) planSpawns(p *bot.Planner, jobs []job, jobTaken []bool, remainin
 		if avail < P.RemoteMin {
 			continue
 		}
+		if P.WorkerSeen > 0 && (jb.fs.f.Inferred || int(w.Turn)-int(jb.fs.f.Seen) > P.WorkerSeen) {
+			continue
+		}
 		d := w.DistTo(jb.fs.f.Coords)
 		hb, hd := arena.Coords{}, -1
 		for _, h := range w.Hives {
@@ -995,6 +1154,14 @@ func (t *Terra) planSpawns(p *bot.Planner, jobs []job, jobTaken []bool, remainin
 		}
 	}
 	if bestJ >= 0 && t.nbees < P.MaxBees && t.spend >= cost && t.spend-cost >= reserve {
+		k := "workerSeen"
+		if !w.Visible(jobs[bestJ].fs.f.Coords) {
+			k = "workerUnseen"
+		}
+		if int(w.Turn) >= 250 {
+			k += "Late"
+		}
+		t.stats[k]++
 		p.Spawn(bestHive, w.DistTo(jobs[bestJ].fs.f.Coords), bot.PrioSpawn)
 		t.spawnAt[bestHive] = true
 		t.spend -= cost
