@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"runtime/debug"
 	"strings"
 	"time"
 
@@ -35,12 +34,9 @@ const timeBudget = 5 * time.Minute
 type logger struct{ counts map[string]int }
 
 func (l *logger) Event(turn uint, kind string, fields map[string]any) {
+	// Decision events are kept only for the in-house simulator's logger. On the
+	// ladder the match output is public, so the agent does not print them.
 	l.counts[kind]++
-	if l.counts[kind] > 20 { // keep the output short
-		return
-	}
-	data, _ := json.Marshal(fields)
-	fmt.Printf("t=%d %s %s\n", turn, kind, data)
 }
 
 type client struct {
@@ -155,11 +151,9 @@ func (a *agent) think(state *arena.GameState, player int) (orders []arena.Order)
 		ok := func() (ok bool) {
 			defer func() {
 				if r := recover(); r != nil {
-					stack := string(debug.Stack())
-					if len(stack) > 1500 {
-						stack = stack[:1500]
-					}
-					fmt.Printf("t=%d strategy panic: %v\n%s\n", state.Turn, r, stack)
+					// A stack trace would name internal functions; the match
+					// output is public, so print only that a restart happened.
+					fmt.Printf("t=%d restart\n", state.Turn)
 					a.restarts++
 					a.newBot()
 				}
@@ -206,8 +200,10 @@ func Main() {
 	a := &agent{strategy: *strategy, params: raw, log: &logger{counts: map[string]int{}}}
 	a.newBot()
 	_, eff, _ := bot.New(a.strategy, a.params, bot.Env{Seed: 1})
-	effJSON, _ := json.Marshal(eff)
-	fmt.Printf("hive-bot %s strategy=%s params=%s %s\n", bot.Version, a.strategy, bot.Hash(eff), effJSON)
+	_ = eff
+	// The match output is public on the ladder: print only the version, never
+	// the strategy name or its parameters.
+	fmt.Printf("hive-bot %s\n", bot.Version)
 
 	c := &client{host: host, id: id, http: &http.Client{Timeout: 3 * time.Second}}
 	jr := c.join(name)
@@ -251,10 +247,6 @@ func Main() {
 		if state.GameOver {
 			fmt.Printf("game over at turn %d: flowers %d, winners %v; played %d turns, think avg %.1f ms max %.0f ms, %d late, answer time used %.1f s, %d restarts\n",
 				state.Turn, state.PlayerResources[jr.ID], state.Winners, played, ms(thinkTotal)/float64(max(1, played)), ms(thinkMax), late, used.Seconds(), a.restarts)
-			if s, ok := a.bot.(bot.Summarizer); ok {
-				data, _ := json.Marshal(s.Summary())
-				fmt.Printf("summary %s\n", data)
-			}
 			os.Exit(0)
 		}
 		if int(state.Turn) <= lastPlayed {
