@@ -247,6 +247,11 @@ func Main() {
 		if state.GameOver {
 			fmt.Printf("game over at turn %d: flowers %d, winners %v; played %d turns, think avg %.1f ms max %.0f ms, %d late, answer time used %.1f s, %d restarts\n",
 				state.Turn, state.PlayerResources[jr.ID], state.Winners, played, ms(thinkTotal)/float64(max(1, played)), ms(thinkMax), late, used.Seconds(), a.restarts)
+			// Counters for local test matches only (never set on the ladder)
+			if s, ok := a.bot.(bot.Summarizer); ok && os.Getenv("BOT_SUMMARY") != "" {
+				data, _ := json.Marshal(s.Summary())
+				fmt.Printf("summary %s\n", data)
+			}
 			os.Exit(0)
 		}
 		if int(state.Turn) <= lastPlayed {
