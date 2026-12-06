@@ -46,6 +46,8 @@ type Env struct {
 	// generator, so that games can be replayed exactly
 	Seed int64
 	Log  Logger
+	// Map name as the server reports it (e.g. "random:<seed>"); empty when unknown
+	Map string
 }
 
 // Constructor creates a bot from raw JSON parameters (nil: defaults). It

@@ -128,7 +128,7 @@ func playGame(spec GameSpec, entrants []Entrant, opt Options) (result GameResult
 			log = &eventLogger{out: events, seat: s, label: e.Label}
 		}
 		res := &PlayerResult{Seat: s, Label: e.Label, Strategy: e.Strategy, Hash: e.Hash, Status: "finished", Orders: map[string]int{}}
-		b, _, err := bot.New(e.Strategy, e.Params, bot.Env{Seed: mix(spec.GameSeed, int64(s)), Log: log})
+		b, _, err := bot.New(e.Strategy, e.Params, bot.Env{Seed: mix(spec.GameSeed, int64(s)), Log: log, Map: fmt.Sprintf("random:%d", spec.MapSeed)})
 		st := &seatState{bot: b, res: res}
 		if err != nil {
 			res.Status, res.Error, st.forfeited = "crashed", err.Error(), true
