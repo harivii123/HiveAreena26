@@ -6,7 +6,7 @@ This file is public (the repository must be public for the ladder): **no strateg
 ## Project
 
 - Hive Arena 2026 bot of team **HEI-BOT** (Hari, Eyob, Irina; ladder identifier `heibote64053`).
-  Ladder opens **2026-11-30 at 10:00** (Helsinki), mock final **2026-12-06**, final **2026-12-13**.
+  Ladder opens **2026-11-30 at 10:00** (Helsinki), mock final **2026-12-06**, final **Friday 2026-12-11** (moved from 12-13).
 - Submitting = `main` fast-forwarded to the work branch + a new tag on `main` (only with the user's OK).
 - Work on branch `claude/eager-mayer-7x5bir`. **Never push to `main`, create tags, or open the ladder
   registration pull request without the user's explicit OK**: those are ladder submissions.
